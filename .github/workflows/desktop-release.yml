@@ -116,6 +116,7 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: desktop-release-macos
+          retention-days: 3
           path: desktop-release-assets/*
           if-no-files-found: error
 
@@ -123,6 +124,7 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: server-release-macos
+          retention-days: 3
           path: server-release-assets/*
           if-no-files-found: error
 
@@ -206,6 +208,7 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: desktop-release-windows
+          retention-days: 3
           path: desktop-release-assets/*
           if-no-files-found: error
 
@@ -213,6 +216,7 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: server-release-windows
+          retention-days: 3
           path: server-release-assets/*
           if-no-files-found: error
 
