@@ -106,4 +106,4 @@ jobs:
             release/desktop/*.dmg
             release/SHASUMS256.txt
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
