@@ -330,14 +330,16 @@ test('providerMcpService handles cursor MCP JSON config formats', { concurrency:
 test('providerMcpService ignores Antigravity MCP entries with empty command or URL', { concurrency: false }, async () => {
   const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-mcp-antigravity-'));
   const workspacePath = path.join(tempRoot, 'workspace');
-  const configDirectory = path.join(workspacePath, '.antigravity');
+  const configDirectory = path.join(tempRoot, '.gemini', 'config');
   await fs.mkdir(configDirectory, { recursive: true });
+  await fs.mkdir(workspacePath, { recursive: true });
   await fs.writeFile(
-    path.join(configDirectory, 'mcp.json'),
+    path.join(configDirectory, 'mcp_config.json'),
     JSON.stringify({
       mcpServers: {
         'empty-command': { command: '   ' },
         'empty-url': { url: '' },
+        legacy: { serverUrl: 'https://legacy.example.com/mcp' },
         valid: { command: 'node', args: ['server.js'] },
       },
     }),
@@ -347,8 +349,43 @@ test('providerMcpService ignores Antigravity MCP entries with empty command or U
   const restoreHomeDir = patchHomeDir(tempRoot);
   try {
     const grouped = await providerMcpService.listProviderMcpServers('antigravity', { workspacePath });
-    assert.deepEqual(grouped.project.map((server) => server.name), ['valid']);
-    assert.equal(grouped.project[0]?.transport, 'stdio');
+    assert.deepEqual(grouped.user.map((server) => server.name), ['legacy', 'valid']);
+    assert.equal(grouped.user[0]?.transport, 'http');
+    assert.equal(grouped.user[1]?.transport, 'stdio');
+    assert.deepEqual(grouped.project, []);
+  } finally {
+    restoreHomeDir();
+    await fs.rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+/**
+ * AGY reads MCP servers only from ~/.gemini/config/mcp_config.json; a write
+ * keeps the servers and keys Studio did not touch.
+ */
+test('providerMcpService writes Antigravity servers to the file AGY reads', { concurrency: false }, async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-mcp-antigravity-write-'));
+  const workspacePath = path.join(tempRoot, 'workspace');
+  const configPath = path.join(tempRoot, '.gemini', 'config', 'mcp_config.json');
+  await fs.mkdir(path.dirname(configPath), { recursive: true });
+  await fs.mkdir(workspacePath, { recursive: true });
+  await fs.writeFile(configPath, JSON.stringify({ mcpServers: { kept: { command: 'kept' } }, other: 1 }), 'utf8');
+
+  const restoreHomeDir = patchHomeDir(tempRoot);
+  try {
+    await providerMcpService.upsertProviderMcpServer('antigravity', {
+      name: 'lake',
+      scope: 'user',
+      transport: 'http',
+      url: 'https://lake.example.com/mcp',
+      workspacePath,
+    });
+    const written = await readJson(configPath);
+    assert.equal(written.other, 1);
+    const servers = written.mcpServers as Record<string, Record<string, unknown>>;
+    assert.equal(servers.kept?.command, 'kept');
+    assert.equal(servers.lake?.url, 'https://lake.example.com/mcp');
+    await assert.rejects(fs.stat(path.join(tempRoot, '.antigravity')));
   } finally {
     restoreHomeDir();
     await fs.rm(tempRoot, { recursive: true, force: true });
@@ -375,7 +412,9 @@ test('providerMcpService global adder writes to all providers and rejects unsupp
     });
 
     assert.equal(globalResult.length, 5);
-    assert.ok(globalResult.every((entry) => entry.created === true));
+    // AGY has no per-workspace MCP file, so a project-scope add skips it.
+    assert.ok(globalResult.filter((entry) => entry.provider !== 'antigravity').every((entry) => entry.created === true));
+    assert.equal(globalResult.find((entry) => entry.provider === 'antigravity')?.created, false);
 
     const claudeProject = await readJson(path.join(workspacePath, '.mcp.json'));
     assert.ok((claudeProject.mcpServers as Record<string, unknown>)['global-http']);
@@ -388,9 +427,6 @@ test('providerMcpService global adder writes to all providers and rejects unsupp
 
     const cursorProject = await readJson(path.join(workspacePath, '.cursor', 'mcp.json'));
     assert.ok((cursorProject.mcpServers as Record<string, unknown>)['global-http']);
-
-    const antigravityProject = await readJson(path.join(workspacePath, '.antigravity', 'mcp.json'));
-    assert.ok((antigravityProject.mcpServers as Record<string, unknown>)['global-http']);
 
     await assert.rejects(
       providerMcpService.addMcpServerToAllProviders({

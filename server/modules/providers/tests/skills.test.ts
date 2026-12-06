@@ -706,3 +706,46 @@ test('providerSkillsService rejects managed skill creation for opencode', { conc
     /does not support managed global skills/i,
   );
 });
+
+/**
+ * Antigravity lists skills from the roots AGY reads: the workspace's
+ * `.agents/skills`, `~/.gemini/config/skills`, `~/.agents/skills` and each
+ * plugin under `~/.gemini/config/plugins`, once per command.
+ */
+test('providerSkillsService lists Antigravity skills from the roots AGY reads', { concurrency: false }, async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-skills-antigravity-'));
+  const workspacePath = path.join(tempRoot, 'workspace');
+  const writeSkill = async (dir: string, name: string) => {
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: ${name} skill\n---\n\nBody.\n`, 'utf8');
+  };
+  await writeSkill(path.join(workspacePath, '.agents', 'skills', 'repo-skill'), 'repo-skill');
+  await writeSkill(path.join(tempRoot, '.gemini', 'config', 'skills', 'mine'), 'mine');
+  await writeSkill(path.join(tempRoot, '.agents', 'skills', 'mine'), 'mine');
+  await writeSkill(path.join(tempRoot, '.agents', 'skills', 'shared'), 'shared');
+  await writeSkill(path.join(tempRoot, '.gemini', 'config', 'plugins', 'hemilake', 'skills', 'gmail'), 'gmail');
+  await writeSkill(path.join(tempRoot, '.antigravity', 'skills', 'stale'), 'stale');
+
+  const restoreHomeDir = patchHomeDir(tempRoot);
+  try {
+    const skills = await providerSkillsService.listProviderSkills('antigravity', { workspacePath });
+    assert.deepEqual(
+      skills.map((skill) => [skill.command, skill.scope]),
+      [
+        ['/repo-skill', 'project'],
+        ['/mine', 'user'],
+        ['/shared', 'user'],
+        ['/hemilake:gmail', 'plugin'],
+      ],
+    );
+    assert.equal(skills.find((skill) => skill.command === '/mine')?.sourcePath, path.join(tempRoot, '.gemini', 'config', 'skills', 'mine', 'SKILL.md'));
+
+    const created = await providerSkillsService.addProviderSkills('antigravity', {
+      entries: [{ directoryName: 'new-one', content: '---\nname: new-one\ndescription: New\n---\n\nBody.\n' }],
+    });
+    assert.equal(created[0]?.sourcePath, path.join(tempRoot, '.gemini', 'config', 'skills', 'new-one', 'SKILL.md'));
+  } finally {
+    restoreHomeDir();
+    await fs.rm(tempRoot, { recursive: true, force: true });
+  }
+});
