@@ -1,5 +1,5 @@
-import { Check, Link2, Loader2, LogIn } from 'lucide-react';
-import { useState } from 'react';
+import { Check, ExternalLink, Link2, Loader2, LogIn, Upload } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ProviderLoginModal } from '@/modules/provider-auth';
@@ -13,6 +13,78 @@ const inputClassName =
   'w-full rounded-lg border border-border bg-background/60 px-3 py-2 text-sm text-foreground shadow-sm transition-colors placeholder:text-muted-foreground/60 hover:border-foreground/20 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30';
 const primaryButton =
   'inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60';
+const secondaryButton =
+  'inline-flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-sm text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60';
+
+/**
+ * The same Hemilake in Antigravity, when agy is on this computer: the Antigravity build the lake's Connect page
+ * hands out (it carries a device key, since agy's hooks cannot sign in with OAuth) is uploaded here and goes into
+ * agy's plugins folder.
+ */
+function AntigravityLakeBlock({ setup }: HemilakeLakePanelProps) {
+  const { t } = useTranslation('auth');
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [done, setDone] = useState(false);
+  const antigravity = setup.status?.antigravity;
+  if (!antigravity?.installed) return null;
+
+  const upload = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(true);
+    setError('');
+    setDone(false);
+    try {
+      await setup.installAntigravityPlugin(file);
+      setDone(true);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setBusy(false);
+      if (input.current) input.current.value = '';
+    }
+  };
+  const host = antigravity.url && URL.canParse(antigravity.url) ? new URL(antigravity.url).host : '';
+
+  return (
+    <div className="space-y-2 border-t border-border pt-3">
+      <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+        {t('hemilakeSetup.antigravity.title')}
+        {antigravity.plugin && <Check className="h-3.5 w-3.5 text-hemi-ok" />}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {antigravity.plugin && host ? t('hemilakeSetup.antigravity.connected', { host }) : t('hemilakeSetup.antigravity.hint')}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {antigravity.connectUrl && !antigravity.plugin && (
+          <a className={secondaryButton} href={antigravity.connectUrl} target="_blank" rel="noreferrer">
+            <ExternalLink className="h-4 w-4" />
+            {t('hemilakeSetup.antigravity.open')}
+          </a>
+        )}
+        <button className={antigravity.plugin ? secondaryButton : primaryButton} disabled={busy} onClick={() => input.current?.click()}>
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+          {antigravity.plugin ? t('hemilakeSetup.antigravity.replace') : t('hemilakeSetup.antigravity.upload')}
+        </button>
+        <input
+          ref={input}
+          type="file"
+          accept=".zip,application/zip"
+          className="hidden"
+          aria-label={t('hemilakeSetup.antigravity.upload')}
+          onChange={(event) => void upload(event.target.files?.[0])}
+        />
+      </div>
+      {done && <p className="text-xs text-muted-foreground">{t('hemilakeSetup.antigravity.installed')}</p>}
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
 
 /**
  * Fork (Hemilake): connects a standalone Studio to the owner's Hemilake: the Hemilake plugin (skills, recall and
@@ -123,6 +195,8 @@ export default function HemilakeLakePanel({ setup }: HemilakeLakePanelProps) {
           {error}
         </p>
       )}
+
+      <AntigravityLakeBlock setup={setup} />
 
       {signingIn && (
         <ProviderLoginModal

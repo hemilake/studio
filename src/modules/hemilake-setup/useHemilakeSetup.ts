@@ -7,7 +7,17 @@ export type HemilakeSetupStatus = {
   claude: { installed: boolean; installCommand: string };
   connection: { mode: 'account' | 'api-key' | 'gateway' | null; baseUrl: string | null };
   lake: { url: string | null; state: 'connected' | 'needs-sign-in' | 'failed' | 'unknown' | null; loginCommand: string; plugin: boolean; duplicates?: string[] };
+  /** Absent from a server older than the Antigravity step. */
+  antigravity?: { installed: boolean; plugin: boolean; url: string | null; connectUrl: string | null };
 };
+
+/** A file picked in the browser, as base64 without the data: prefix. */
+const readAsBase64 = (file: File) => new Promise<string>((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ''));
+  reader.onerror = () => reject(reader.error ?? new Error('Could not read the file.'));
+  reader.readAsDataURL(file);
+});
 
 const errorOf = async (response: Response, fallback: string) => {
   try {
@@ -61,5 +71,11 @@ export function useHemilakeSetup() {
     return { replaced: result.replaced ?? [] };
   }, [refresh]);
 
-  return { available, status, loading, refresh, saveConnection, connectLake };
+  const installAntigravityPlugin = useCallback(async (file: File) => {
+    const response = await api.hemilakeSetup.installAntigravityPlugin(await readAsBase64(file));
+    if (!response.ok) throw new Error(await errorOf(response, 'Could not install the plugin in Antigravity.'));
+    await refresh();
+  }, [refresh]);
+
+  return { available, status, loading, refresh, saveConnection, connectLake, installAntigravityPlugin };
 }

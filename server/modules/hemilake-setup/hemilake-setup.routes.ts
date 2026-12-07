@@ -39,6 +39,7 @@ export function createHemilakeSetupRouter(
   router.get('/status', handle(() => service.getStatus()));
   router.post('/claude-connection', handle((request) => service.saveConnection(request.body as ClaudeConnectionInput)));
   router.post('/lake', handle((request) => service.connectLake(String((request.body as { address?: unknown })?.address ?? ''))));
+  router.post('/antigravity-plugin', handle((request) => service.installAntigravityPlugin(String((request.body as { zip?: unknown })?.zip ?? ''))));
 
   return router;
 }

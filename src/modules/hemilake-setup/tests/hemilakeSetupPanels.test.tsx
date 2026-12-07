@@ -44,6 +44,11 @@ vi.mock('@/shared/api', () => {
           status = { ...status, lake: { ...status.lake, url: 'https://elena.cloud.hemilake.app/mcp', state: 'needs-sign-in', plugin: true } };
           return json({ url: 'https://elena.cloud.hemilake.app/mcp', replaced: ['hemilake@hemilake'] });
         },
+        installAntigravityPlugin: (zip: string) => {
+          calls.push({ name: 'antigravity', body: zip });
+          status = { ...status, antigravity: { installed: true, plugin: true, url: 'https://elena.cloud.hemilake.app/mcp', connectUrl: 'https://elena.cloud.hemilake.app/connect' } };
+          return json({ url: 'https://elena.cloud.hemilake.app/mcp' });
+        },
       },
     },
   };
@@ -99,4 +104,27 @@ test('inside the console nothing renders and the server is never asked', async (
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(container.innerHTML, '');
   assert.equal(calls.length, 0);
+});
+
+test('with agy installed the lake panel links to Connect and uploads the Antigravity build', async () => {
+  status = {
+    ...status,
+    lake: { ...status.lake, url: 'https://elena.cloud.hemilake.app/mcp', state: 'connected', plugin: true },
+    antigravity: { installed: true, plugin: false, url: null, connectUrl: 'https://elena.cloud.hemilake.app/connect' },
+  };
+  const { container } = render(<Harness which="lake" />);
+  const link = (await screen.findByText('hemilakeSetup.antigravity.open')).closest('a');
+  assert.equal(link?.getAttribute('href'), 'https://elena.cloud.hemilake.app/connect');
+  const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+  fireEvent.change(input, { target: { files: [new File([new Uint8Array([0x50, 0x4b, 3, 4])], 'hemilake-antigravity-plugin.zip', { type: 'application/zip' })] } });
+  await screen.findByText('hemilakeSetup.antigravity.installed');
+  assert.equal(calls.find((call) => call.name === 'antigravity')?.body, 'UEsDBA==');
+  await screen.findByText('hemilakeSetup.antigravity.connected');
+});
+
+test('without agy the lake panel shows no Antigravity step', async () => {
+  status = { ...status, antigravity: { installed: false, plugin: false, url: null, connectUrl: null } };
+  render(<Harness which="lake" />);
+  await screen.findByPlaceholderText('nombre.cloud.hemilake.app');
+  assert.equal(screen.queryByText('hemilakeSetup.antigravity.title'), null);
 });
