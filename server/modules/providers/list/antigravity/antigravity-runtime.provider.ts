@@ -11,6 +11,11 @@ import {
   notifyRunStopped,
   notifyUserIfEnabled,
 } from '@/modules/notifications/index.js';
+import {
+  antigravityAccountsService,
+  type AntigravityAccountsService,
+  isAntigravityUsageLimit,
+} from '@/modules/providers/list/antigravity/accounts/antigravity-accounts.service.js';
 import type { IProviderRuntime } from '@/shared/interfaces.js';
 import type {
   AnyRecord,
@@ -65,6 +70,8 @@ type AntigravityRuntimeDependencies = {
   cancelGraceMs: number;
   /** How long a permission prompt waits for an answer; 0 waits forever. */
   permissionTimeoutMs: number;
+  /** Which account a turn runs on; null runs every turn with the server's own environment. */
+  accounts: Pick<AntigravityAccountsService, 'resolveForTurn' | 'markExhausted'> | null;
 };
 
 type TurnOutcome = { code: number; error?: string; aborted?: boolean };
@@ -110,6 +117,8 @@ type LiveProcess = {
   permissions: Set<string>;
   /** The text bubble being streamed, closed before a tool call renders. */
   streaming: boolean;
+  /** Whether the running turn showed anything: a turn that did can no longer move to another account. */
+  producedWork: boolean;
   thought: string;
   toolCalls: Set<string>;
   toolResults: Set<string>;
@@ -359,6 +368,7 @@ async function handleSessionUpdate(live: LiveProcess, update: AnyRecord): Promis
       const text = contentText(update.content);
       if (text) {
         live.streaming = true;
+        live.producedWork = true;
         live.writer.send(createNormalizedMessage({ sessionId, provider: 'antigravity', kind: 'stream_delta', content: text }));
       }
       return;
@@ -374,6 +384,7 @@ async function handleSessionUpdate(live: LiveProcess, update: AnyRecord): Promis
         return;
       }
       closeStream(live, sessionId);
+      live.producedWork = true;
       // A planner step's reasoning lands in the transcript around the time the
       // step ends; read it before the tool calls it led to.
       await forwardNewThinking(live).catch(() => {});
@@ -534,9 +545,11 @@ async function runAntigravity(
   dependencies: AntigravityRuntimeDependencies,
   liveProcesses: Map<string, LiveProcess>,
   pendingPermissions: Map<string, PendingPermission>,
+  triedAccounts: string[] = [],
 ): Promise<void> {
   const appSessionId = readStringOption(options, 'sessionId');
-  const providerSessionId = context.resolveProviderSessionId(appSessionId);
+  // A turn retried on another account resumes the conversation the first attempt opened.
+  const providerSessionId = readStringOption(options, 'antigravityResumeId') ?? context.resolveProviderSessionId(appSessionId);
   const fallbackSessionId = appSessionId ?? providerSessionId ?? `${Date.now()}`;
   const processKey = appSessionId ?? providerSessionId ?? fallbackSessionId;
   const workingDirectory = readStringOption(options, 'cwd')
@@ -565,7 +578,15 @@ async function runAntigravity(
     throw fail(error instanceof Error ? error.message : String(error), providerSessionId ?? fallbackSessionId);
   }
 
-  const signature = JSON.stringify([workingDirectory]);
+  let account: Awaited<ReturnType<AntigravityAccountsService['resolveForTurn']>> = null;
+  try {
+    account = dependencies.accounts ? await dependencies.accounts.resolveForTurn(processKey, triedAccounts) : null;
+  } catch (error) {
+    console.warn('[Antigravity] Could not pick an account, using the default one:', error instanceof Error ? error.message : error);
+  }
+  const accountId = account?.account.id ?? null;
+
+  const signature = JSON.stringify([workingDirectory, accountId]);
   let live = liveProcesses.get(processKey);
   if (live && (live.exited || live.turn || live.signature !== signature)) {
     stopProcess(live, liveProcesses, processKey);
@@ -579,7 +600,7 @@ async function runAntigravity(
       {
         cwd: workingDirectory,
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: buildProviderCliEnv(),
+        env: account?.env ?? buildProviderCliEnv(),
       },
     );
     const created: LiveProcess = {
@@ -607,6 +628,7 @@ async function runAntigravity(
       requests: new Map(),
       permissions: new Set(),
       streaming: false,
+      producedWork: false,
       thought: '',
       toolCalls: new Set(),
       toolResults: new Set(),
@@ -629,6 +651,7 @@ async function runAntigravity(
   live.fallbackSessionId = fallbackSessionId;
   live.aborted = false;
   live.streaming = false;
+  live.producedWork = false;
   live.thought = '';
 
   const current = live;
@@ -734,6 +757,33 @@ async function runAntigravity(
     });
     scheduleIdle(current, liveProcesses, processKey, dependencies);
     return;
+  }
+
+  // Out of quota before showing anything: the turn moves to the next account,
+  // resuming the same conversation there.
+  if (outcome.code !== 0 && accountId && dependencies.accounts && isAntigravityUsageLimit(outcome.error) && !current.producedWork) {
+    dependencies.accounts.markExhausted(accountId);
+    const tried = [...triedAccounts, accountId];
+    const next = await dependencies.accounts.resolveForTurn(processKey, tried).catch(() => null);
+    if (next && !tried.includes(next.account.id)) {
+      stopProcess(current, liveProcesses, processKey);
+      writer.send(createNormalizedMessage({
+        kind: 'status',
+        text: `Antigravity: ${account?.account.label ?? accountId} is out of quota, continuing on ${next.account.label}`,
+        sessionId: outputSessionId,
+        provider: 'antigravity',
+      }));
+      return runAntigravity(
+        command,
+        { ...options, ...(current.conversationId ? { antigravityResumeId: current.conversationId } : {}) },
+        writer,
+        context,
+        dependencies,
+        liveProcesses,
+        pendingPermissions,
+        tried,
+      );
+    }
   }
 
   if (outcome.error) {
@@ -980,6 +1030,7 @@ export function createAntigravityRuntime(
     idleMs: parseInt(process.env.ANTIGRAVITY_IDLE_MS ?? '', 10) || DEFAULT_IDLE_MS,
     cancelGraceMs: DEFAULT_CANCEL_GRACE_MS,
     permissionTimeoutMs: DEFAULT_PERMISSION_TIMEOUT_MS,
+    accounts: antigravityAccountsService,
     ...overrides,
   };
   const liveProcesses = new Map<string, LiveProcess>();

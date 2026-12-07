@@ -185,6 +185,7 @@ test('Antigravity opens an ACP session, streams text and tool calls and captures
   const { child, methods } = createAcpAgent({ 'session/prompt': replyPrompt() }, { sessionId: 'agy-conv-1' });
   let spawnArgs: string[] = [];
   const runtime = createAntigravityRuntime({
+    accounts: null,
     spawnProcess: (_command, args) => {
       spawnArgs = args;
       return child as never;
@@ -218,6 +219,7 @@ test('Antigravity sends the next turn to the same process and switches model and
   });
   let spawns = 0;
   const runtime = createAntigravityRuntime({
+    accounts: null,
     spawnProcess: () => {
       spawns += 1;
       return child as never;
@@ -246,7 +248,7 @@ test('Antigravity resumes with session/load and drops the history it replays', a
       return { stopReason: 'end_turn' };
     },
   });
-  const runtime = createAntigravityRuntime({ spawnProcess: () => child as never });
+  const runtime = createAntigravityRuntime({ accounts: null, spawnProcess: () => child as never });
   const { writer, messages, getProviderSessionId } = createWriter();
 
   await runtime.run('Continue', { sessionId: 'app-3' }, writer, createRuntimeContext({
@@ -275,7 +277,7 @@ test('Antigravity asks Studio before a tool runs and answers AGY with the chosen
       return { stopReason: 'end_turn' };
     },
   });
-  const runtime = createAntigravityRuntime({ spawnProcess: () => child as never });
+  const runtime = createAntigravityRuntime({ accounts: null, spawnProcess: () => child as never });
   const { writer, messages } = createWriter((message) => {
     if (message.kind === 'permission_request') {
       assert.deepEqual(runtime.permissions?.listPending('app-perm').map((entry) => (entry as AnyRecord).toolName), ['run_command']);
@@ -304,7 +306,7 @@ test('Antigravity answers permission requests itself in bypassPermissions', asyn
       return { stopReason: 'end_turn' };
     },
   });
-  const runtime = createAntigravityRuntime({ spawnProcess: () => child as never });
+  const runtime = createAntigravityRuntime({ accounts: null, spawnProcess: () => child as never });
   const { writer, messages } = createWriter();
 
   await runtime.run('Go', { sessionId: 'app-bypass', permissionMode: 'bypassPermissions' }, writer, createRuntimeContext());
@@ -326,7 +328,7 @@ test('Antigravity abort sends session/cancel, keeps the process and leaves the a
     'session/cancel': () => finishPrompt?.({ stopReason: 'cancelled' }),
   }, { onKill: () => { killed = true; } });
   const state = { child, received };
-  const runtime = createAntigravityRuntime({ spawnProcess: () => state.child as never });
+  const runtime = createAntigravityRuntime({ accounts: null, spawnProcess: () => state.child as never });
   const { writer, messages } = createWriter();
   const run = runtime.run('Wait', { sessionId: 'app-abort' }, writer, createRuntimeContext());
 
@@ -346,7 +348,7 @@ test('Antigravity kills a process that does not stop after session/cancel', asyn
   const { child } = createAcpAgent({
     'session/prompt': () => new Promise(() => started()),
   }, { onKill: (received) => { signal = received; } });
-  const runtime = createAntigravityRuntime({ spawnProcess: () => child as never, cancelGraceMs: 5 });
+  const runtime = createAntigravityRuntime({ accounts: null, spawnProcess: () => child as never, cancelGraceMs: 5 });
   const run = runtime.run('Wait', { sessionId: 'app-stuck' }, createWriter().writer, createRuntimeContext());
 
   await promptStarted;
@@ -362,7 +364,7 @@ test('Antigravity reports a failed prompt as an error and a failed complete', as
       throw { code: -32000, message: 'quota exhausted' };
     },
   });
-  const runtime = createAntigravityRuntime({ spawnProcess: () => child as never });
+  const runtime = createAntigravityRuntime({ accounts: null, spawnProcess: () => child as never });
   const { writer, messages } = createWriter();
 
   await assert.rejects(runtime.run('Hi', { sessionId: 'app-err' }, writer, createRuntimeContext()), /quota exhausted/);
@@ -375,7 +377,7 @@ test('Antigravity closes an idle process after the idle period', async () => {
   const { child } = createAcpAgent({ 'session/prompt': replyPrompt() });
   let closed = false;
   child.once('close', () => { closed = true; });
-  const runtime = createAntigravityRuntime({ spawnProcess: () => child as never, idleMs: 5 });
+  const runtime = createAntigravityRuntime({ accounts: null, spawnProcess: () => child as never, idleMs: 5 });
 
   await runtime.run('One', { sessionId: 'app-idle' }, createWriter().writer, createRuntimeContext());
   await new Promise((resolve) => setTimeout(resolve, 30));
@@ -388,6 +390,7 @@ test('Antigravity runtime uses the configured AGY executable', { concurrency: fa
   const { child } = createAcpAgent({ 'session/prompt': replyPrompt() });
   let capturedCommand = '';
   const runtime = createAntigravityRuntime({
+    accounts: null,
     spawnProcess: (command) => {
       capturedCommand = command;
       return child as never;
@@ -409,6 +412,7 @@ test('Antigravity runtime uses the configured AGY executable', { concurrency: fa
 
 test('Antigravity reports model-resolution failures as terminal errors', async () => {
   const runtime = createAntigravityRuntime({
+    accounts: null,
     spawnProcess: () => {
       throw new Error('process must not start');
     },
@@ -430,6 +434,7 @@ test('Antigravity reports model-resolution failures as terminal errors', async (
 test('Antigravity emits one terminal lifecycle when the CLI cannot spawn', async () => {
   const child = createFakeProcess();
   const runtime = createAntigravityRuntime({
+    accounts: null,
     spawnProcess: () => {
       queueMicrotask(() => {
         child.emit('error', new Error('spawn agy ENOENT'));
@@ -470,7 +475,7 @@ test('Antigravity forwards the reasoning AGY writes to the transcript before the
         return { stopReason: 'end_turn' };
       },
     }, { sessionId: 'agy-think' });
-    const runtime = createAntigravityRuntime({ spawnProcess: () => child as never });
+    const runtime = createAntigravityRuntime({ accounts: null, spawnProcess: () => child as never });
     const { writer, messages } = createWriter();
 
     await runtime.run('List', { sessionId: 'app-think' }, writer, createRuntimeContext());
@@ -486,4 +491,69 @@ test('Antigravity forwards the reasoning AGY writes to the transcript before the
     }
     await rm(brainDir, { recursive: true, force: true });
   }
+});
+
+test('Antigravity moves a turn that hits a usage limit to the next account, resuming the conversation there', async () => {
+  const first = createAcpAgent({
+    'session/prompt': () => {
+      throw { code: -32000, message: '5-hour usage limit reached' };
+    },
+  }, { sessionId: 'agy-conv-quota' });
+  const second = createAcpAgent({
+    'session/prompt': async (_params, agent) => {
+      agent.update(text('done on the second account'));
+      return { stopReason: 'end_turn' };
+    },
+  });
+  const envs: (string | undefined)[] = [];
+  const exhausted: string[] = [];
+  const accounts = [
+    { account: { id: 'a', label: 'Work', home: '/h/a', enabled: true, createdAt: '' }, env: { HOME: '/h/a' } },
+    { account: { id: 'b', label: 'Personal', home: '/h/b', enabled: true, createdAt: '' }, env: { HOME: '/h/b' } },
+  ];
+  const children = [first.child, second.child];
+  const runtime = createAntigravityRuntime({
+    spawnProcess: (_command, _args, options) => {
+      envs.push(options.env.HOME);
+      return children.shift() as never;
+    },
+    accounts: {
+      resolveForTurn: async (_key, exclude = []) => {
+        const next = accounts.find((entry) => !exclude.includes(entry.account.id));
+        return next ? { ...next, switchedFrom: null } : null;
+      },
+      markExhausted: (id) => { exhausted.push(id); },
+    },
+  });
+  const { writer, messages } = createWriter();
+
+  await runtime.run('Hi', { sessionId: 'app-quota' }, writer, createRuntimeContext());
+
+  assert.deepEqual(envs, ['/h/a', '/h/b']);
+  assert.deepEqual(exhausted, ['a']);
+  assert.equal(second.received.find((message) => message.method === 'session/load')?.params.sessionId, 'agy-conv-quota');
+  assert.ok(messages.some((message) => message.kind === 'status' && /Work is out of quota, continuing on Personal/.test(String(message.text))));
+  assert.equal(messages.some((message) => message.kind === 'error'), false);
+  assert.equal(messages.find((message) => message.kind === 'complete')?.exitCode, 0);
+  assert.deepEqual(messages.filter((message) => message.kind === 'stream_delta').map((message) => message.content), ['done on the second account']);
+});
+
+test('Antigravity keeps a usage-limit error when no other account is left', async () => {
+  const { child } = createAcpAgent({
+    'session/prompt': () => {
+      throw { code: -32000, message: 'quota exhausted' };
+    },
+  });
+  const only = { account: { id: 'a', label: 'Work', home: '/h/a', enabled: true, createdAt: '' }, env: { HOME: '/h/a' } };
+  const runtime = createAntigravityRuntime({
+    spawnProcess: () => child as never,
+    accounts: {
+      resolveForTurn: async (_key, exclude = []) => (exclude.includes('a') ? null : { ...only, switchedFrom: null }),
+      markExhausted: () => {},
+    },
+  });
+  const { writer, messages } = createWriter();
+
+  await assert.rejects(runtime.run('Hi', { sessionId: 'app-quota-2' }, writer, createRuntimeContext()), /quota exhausted/);
+  assert.equal(messages.find((message) => message.kind === 'complete')?.exitCode, 1);
 });
