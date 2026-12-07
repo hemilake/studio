@@ -9,9 +9,9 @@ import test from 'node:test';
 
 import { AntigravitySessionsProvider } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
 import {
-  buildAntigravityArgs,
+  ANTIGRAVITY_ACP_ARGS,
   createAntigravityRuntime,
-  resolveAntigravityPermissionArgs,
+  resolveAntigravityMode,
 } from '@/modules/providers/list/antigravity/antigravity-runtime.provider.js';
 import type {
   AnyRecord,
@@ -80,148 +80,299 @@ function createWriter(onMessage?: (message: AnyRecord) => void): {
   };
 }
 
+type AgentApi = {
+  /** Sends a `session/update` for the session. */
+  update(update: AnyRecord): void;
+  /** Sends a request to the client and resolves with its result. */
+  ask(method: string, params: AnyRecord): Promise<AnyRecord>;
+};
+
+type AgentHandlers = {
+  /** Handles one client request; returns its result, or throws an RPC error. */
+  [method: string]: (params: AnyRecord, agent: AgentApi) => unknown;
+};
+
 /**
- * Fake AGY process: answers every stdin turn with the NDJSON lines `script`
- * returns for it, the way `agy --input-format stream-json` does.
+ * Fake `agy acp`: a JSON-RPC peer on the fake process's pipes. Requests go to
+ * `handlers` by method (initialize, session/new and session/set_* have
+ * defaults); every message the client sends is kept in `received`.
  */
-function createScriptedProcess(
-  script: (turn: AnyRecord, turnIndex: number) => AnyRecord[],
-  onKill?: (signal: NodeJS.Signals | undefined) => void,
+function createAcpAgent(
+  handlers: AgentHandlers,
+  options: { sessionId?: string; onKill?: (signal: NodeJS.Signals | undefined) => void } = {},
 ) {
-  const child = createFakeProcess(onKill);
-  const turns: AnyRecord[] = [];
+  const child = createFakeProcess(options.onKill);
+  const received: AnyRecord[] = [];
+  const replies = new Map<number, (result: AnyRecord) => void>();
+  let nextId = 1000;
+  let currentSession = options.sessionId ?? 'agy-session';
+  const write = (message: AnyRecord) => child.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+  const agent: AgentApi = {
+    update: (update) => write({ method: 'session/update', params: { sessionId: currentSession, update } }),
+    ask: (method, params) => new Promise((resolve) => {
+      nextId += 1;
+      replies.set(nextId, resolve);
+      write({ id: nextId, method, params });
+    }),
+  };
+  const defaults: AgentHandlers = {
+    initialize: () => ({ protocolVersion: 1, agentCapabilities: { loadSession: true } }),
+    'session/new': () => ({ sessionId: currentSession, models: { currentModelId: 'agy-default' } }),
+    'session/load': (params) => {
+      currentSession = String(params.sessionId);
+      return {};
+    },
+    'session/set_model': () => ({}),
+    'session/set_mode': () => ({}),
+  };
   let pending = '';
   child.stdin.on('data', (chunk: Buffer) => {
     pending += chunk.toString();
     let newline = pending.indexOf('\n');
     while (newline >= 0) {
-      const turn = JSON.parse(pending.slice(0, newline)) as AnyRecord;
+      const message = JSON.parse(pending.slice(0, newline)) as AnyRecord;
       pending = pending.slice(newline + 1);
       newline = pending.indexOf('\n');
-      turns.push(turn);
-      const lines = script(turn, turns.length - 1);
-      queueMicrotask(() => {
-        for (const line of lines) child.stdout.write(`${JSON.stringify(line)}\n`);
-      });
+      received.push(message);
+      if (message.id !== undefined && message.method === undefined) {
+        replies.get(message.id as number)?.(message.result as AnyRecord);
+        continue;
+      }
+      if (message.id === undefined) {
+        handlers[message.method as string]?.(message.params as AnyRecord, agent);
+        continue;
+      }
+      const handler = handlers[message.method as string] ?? defaults[message.method as string];
+      void (async () => {
+        try {
+          const result = await handler?.(message.params as AnyRecord, agent);
+          write({ id: message.id, result: result ?? {} });
+        } catch (error) {
+          write({ id: message.id, error: error as AnyRecord });
+        }
+      })();
     }
   });
   child.stdin.on('finish', () => queueMicrotask(() => child.emit('close', 0, null)));
-  return { child, turns };
+  const methods = () => received.filter((message) => message.method).map((message) => message.method as string);
+  return { child, received, methods, agent };
 }
 
-const step = (conversationId: string, fields: AnyRecord) => ({
-  event: 'step_update',
-  step_update: { conversation_id: conversationId, ...fields },
-});
-const result = (conversationId: string, status = 'SUCCESS', error?: string) => ({
-  event: 'result',
-  result: { conversation_id: conversationId, status, ...(error ? { error } : {}) },
-});
+const text = (value: string) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: value } });
 
-function replyScript(conversationId: string, reply = 'hola') {
-  return (_turn: AnyRecord, turnIndex: number) => [
-    ...(turnIndex === 0 ? [{ event: 'init', conversation_id: conversationId, init: { model: 'm' } }] : []),
-    step(conversationId, { step_index: 0, state: 'DONE', step_type: 'user_input' }),
-    step(conversationId, { step_index: 1, state: 'ACTIVE', step_type: 'tool', tool_name: 'view_file', tool_info: { name: 'view_file', parameters: { AbsolutePath: '/tmp/a.txt' } } }),
-    step(conversationId, { step_index: 1, state: 'DONE', step_type: 'tool', tool_name: 'view_file', tool_info: { name: 'view_file', parameters: { AbsolutePath: '/tmp/a.txt' }, output: '2 lines' } }),
-    step(conversationId, { step_index: 2, state: 'ACTIVE', step_type: 'agent_response', text_delta: reply }),
-    step(conversationId, { step_index: 2, state: 'DONE', step_type: 'agent_response', text_delta: '\n', usage: { input_tokens: 10, output_tokens: 2, cache_read_tokens: 5 } }),
-    result(conversationId),
-  ];
+/** A prompt handler that reads a file with a tool, then answers `reply`. */
+function replyPrompt(reply = 'hola') {
+  return async (_params: AnyRecord, agent: AgentApi) => {
+    agent.update({ sessionUpdate: 'tool_call', toolCallId: 'call-1', name: 'view_file', title: 'a.txt', status: 'in_progress', rawInput: { AbsolutePath: '/tmp/a.txt' } });
+    agent.update({ sessionUpdate: 'tool_call_update', toolCallId: 'call-1', name: 'view_file', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: '2 lines' } }] });
+    agent.update(text(reply));
+    agent.update({ sessionUpdate: 'usage_update', used: 15, size: 1000 });
+    return { stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 2, cachedReadTokens: 5 } };
+  };
 }
 
-test('Antigravity permission modes map to agy controls', () => {
-  assert.deepEqual(resolveAntigravityPermissionArgs('plan'), ['--mode', 'plan']);
-  assert.deepEqual(resolveAntigravityPermissionArgs('acceptEdits'), ['--mode', 'accept-edits']);
-  assert.deepEqual(resolveAntigravityPermissionArgs('bypassPermissions'), ['--dangerously-skip-permissions']);
-  assert.deepEqual(resolveAntigravityPermissionArgs('default'), []);
+const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+test('Antigravity permission modes map to ACP session modes', () => {
+  assert.equal(resolveAntigravityMode('plan'), 'plan');
+  assert.equal(resolveAntigravityMode('acceptEdits'), 'accept-edits');
+  assert.equal(resolveAntigravityMode('bypassPermissions'), 'default');
+  assert.equal(resolveAntigravityMode('default'), 'default');
+  assert.deepEqual(ANTIGRAVITY_ACP_ARGS, ['acp']);
 });
 
-test('Antigravity runs in stream-json mode both ways', () => {
-  assert.deepEqual(
-    buildAntigravityArgs({ conversationId: 'c1', model: 'gemini-x', permissionMode: 'bypassPermissions' }),
-    ['--input-format', 'stream-json', '--output-format', 'stream-json', '--conversation', 'c1', '--model', 'gemini-x', '--dangerously-skip-permissions'],
-  );
-});
-
-test('Antigravity streams text and tool calls and captures the conversation id', async () => {
-  const { child, turns } = createScriptedProcess(replyScript('agy-new'));
-  const runtime = createAntigravityRuntime({ spawnProcess: () => child as never });
+test('Antigravity opens an ACP session, streams text and tool calls and captures the conversation id', async () => {
+  const { child, methods } = createAcpAgent({ 'session/prompt': replyPrompt() }, { sessionId: 'agy-conv-1' });
+  let spawnArgs: string[] = [];
+  const runtime = createAntigravityRuntime({
+    spawnProcess: (_command, args) => {
+      spawnArgs = args;
+      return child as never;
+    },
+  });
   const { writer, messages, getProviderSessionId } = createWriter();
 
-  await runtime.run('Read a.txt', { sessionId: 'app-1' }, writer, createRuntimeContext());
+  await runtime.run('Hi', { sessionId: 'app-1', cwd: '/tmp' }, writer, createRuntimeContext());
 
-  assert.deepEqual(turns, [{ event: 'user', message: { role: 'user', content: 'Read a.txt' } }]);
-  assert.equal(getProviderSessionId(), 'agy-new');
-  assert.deepEqual(
-    messages.map((message) => message.kind).filter((kind) => kind !== 'status'),
-    ['session_created', 'tool_use', 'tool_result', 'stream_delta', 'stream_delta', 'stream_end', 'complete'],
-  );
+  assert.deepEqual(spawnArgs, ['acp']);
+  assert.deepEqual(methods(), ['initialize', 'session/new', 'session/prompt']);
+  assert.equal(getProviderSessionId(), 'agy-conv-1');
+  const kinds = messages.map((message) => message.kind).filter((kind) => kind !== 'status');
+  assert.deepEqual(kinds, ['session_created', 'tool_use', 'tool_result', 'stream_delta', 'stream_end', 'complete']);
   const toolUse = messages.find((message) => message.kind === 'tool_use');
-  const toolResult = messages.find((message) => message.kind === 'tool_result');
   assert.equal(toolUse?.toolName, 'view_file');
   assert.deepEqual(toolUse?.toolInput, { AbsolutePath: '/tmp/a.txt' });
-  assert.equal(toolResult?.toolId, toolUse?.toolId);
-  assert.equal(toolResult?.content, '2 lines');
+  assert.equal(messages.find((message) => message.kind === 'tool_result')?.content, '2 lines');
+  assert.equal(messages.find((message) => message.kind === 'stream_delta')?.content, 'hola');
   assert.equal(messages.find((message) => message.kind === 'complete')?.exitCode, 0);
-  const budget = messages.find((message) => message.kind === 'status')?.tokenBudget as AnyRecord;
-  assert.equal(budget.used, 17);
+  assert.ok(messages.some((message) => message.kind === 'status' && message.tokenBudget?.total === 1000));
 });
 
-test('Antigravity sends the next turn to the same process', async () => {
+test('Antigravity sends the next turn to the same process and switches model and mode in it', async () => {
+  const prompts: AnyRecord[] = [];
+  const { child, methods, received } = createAcpAgent({
+    'session/prompt': (params, agent) => {
+      prompts.push(params);
+      return replyPrompt()(params, agent);
+    },
+  });
   let spawns = 0;
-  const { child, turns } = createScriptedProcess(replyScript('agy-keep'));
   const runtime = createAntigravityRuntime({
     spawnProcess: () => {
       spawns += 1;
       return child as never;
     },
   });
-  let providerSessionId: string | null = null;
-  const context = createRuntimeContext({ resolveProviderSessionId: () => providerSessionId });
-  const first = createWriter();
-  await runtime.run('One', { sessionId: 'app-keep' }, first.writer, context);
-  providerSessionId = first.getProviderSessionId();
 
-  const second = createWriter();
-  await runtime.run('Two', { sessionId: 'app-keep' }, second.writer, context);
+  await runtime.run('One', { sessionId: 'app-2' }, createWriter().writer, createRuntimeContext());
+  await runtime.run('Two', { sessionId: 'app-2', model: 'gemini-4-hydrogen-low', permissionMode: 'plan' }, createWriter().writer, createRuntimeContext());
 
   assert.equal(spawns, 1);
-  assert.deepEqual(turns.map((turn) => (turn.message as AnyRecord).content), ['One', 'Two']);
-  assert.equal(second.messages.filter((message) => message.kind === 'complete').length, 1);
-  assert.equal(second.messages.some((message) => message.kind === 'session_created'), false);
-  assert.equal(second.getProviderSessionId(), 'agy-keep');
+  assert.deepEqual(methods(), ['initialize', 'session/new', 'session/prompt', 'session/set_model', 'session/set_mode', 'session/prompt']);
+  assert.equal(received.find((message) => message.method === 'session/set_model')?.params.modelId, 'gemini-4-hydrogen-low');
+  assert.equal(received.find((message) => message.method === 'session/set_mode')?.params.modeId, 'plan');
+  assert.deepEqual(prompts.map((params) => params.prompt[0].text), ['One', 'Two']);
 });
 
-test('Antigravity starts a new process with the conversation id when the model changes', async () => {
-  const first = createScriptedProcess(replyScript('agy-switch'));
-  const second = createScriptedProcess(replyScript('agy-switch'));
-  const spawned: string[][] = [];
-  let firstClosed = false;
-  first.child.once('close', () => { firstClosed = true; });
-  const runtime = createAntigravityRuntime({
-    spawnProcess: (_command, args) => {
-      spawned.push(args);
-      return (spawned.length === 1 ? first.child : second.child) as never;
+test('Antigravity resumes with session/load and drops the history it replays', async () => {
+  const { child, methods, received } = createAcpAgent({
+    'session/load': (params, agent) => {
+      agent.update({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'old question' } });
+      agent.update(text('old answer'));
+      return { sessionId: params.sessionId };
+    },
+    'session/prompt': async (_params, agent) => {
+      agent.update(text('new answer'));
+      return { stopReason: 'end_turn' };
     },
   });
-  let providerSessionId: string | null = null;
-  const context = createRuntimeContext({ resolveProviderSessionId: () => providerSessionId });
+  const runtime = createAntigravityRuntime({ spawnProcess: () => child as never });
+  const { writer, messages, getProviderSessionId } = createWriter();
 
-  const writer = createWriter();
-  await runtime.run('One', { sessionId: 'app-switch', model: 'gemini-a' }, writer.writer, context);
-  providerSessionId = writer.getProviderSessionId();
-  await runtime.run('Two', { sessionId: 'app-switch', model: 'gemini-b' }, createWriter().writer, context);
-  await new Promise((resolve) => setImmediate(resolve));
+  await runtime.run('Continue', { sessionId: 'app-3' }, writer, createRuntimeContext({
+    resolveProviderSessionId: (sessionId) => (sessionId === 'app-3' ? 'agy-existing' : null),
+  }));
 
-  assert.equal(spawned.length, 2);
-  assert.equal(firstClosed, true);
-  assert.equal(spawned[1][spawned[1].indexOf('--conversation') + 1], 'agy-switch');
-  assert.equal(spawned[1][spawned[1].indexOf('--model') + 1], 'gemini-b');
+  assert.deepEqual(methods(), ['initialize', 'session/load', 'session/prompt']);
+  assert.equal(received.find((message) => message.method === 'session/load')?.params.sessionId, 'agy-existing');
+  assert.equal(getProviderSessionId(), 'agy-existing');
+  assert.deepEqual(messages.filter((message) => message.kind === 'stream_delta').map((message) => message.content), ['new answer']);
+  assert.equal(messages.some((message) => message.kind === 'session_created'), false);
+});
+
+test('Antigravity asks Studio before a tool runs and answers AGY with the chosen option', async () => {
+  let answer: AnyRecord | null = null;
+  const { child } = createAcpAgent({
+    'session/prompt': async (_params, agent) => {
+      answer = await agent.ask('session/request_permission', {
+        sessionId: 'agy-session',
+        toolCall: { toolCallId: 'call-9', name: 'run_command', rawInput: { CommandLine: 'rm -rf build' } },
+        options: [
+          { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+          { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+        ],
+      });
+      return { stopReason: 'end_turn' };
+    },
+  });
+  const runtime = createAntigravityRuntime({ spawnProcess: () => child as never });
+  const { writer, messages } = createWriter((message) => {
+    if (message.kind === 'permission_request') {
+      assert.deepEqual(runtime.permissions?.listPending('app-perm').map((entry) => (entry as AnyRecord).toolName), ['run_command']);
+      runtime.permissions?.resolve(message.requestId as string, { allow: false });
+    }
+  });
+
+  await runtime.run('Clean', { sessionId: 'app-perm' }, writer, createRuntimeContext());
+
+  const prompt = messages.find((message) => message.kind === 'permission_request');
+  assert.equal(prompt?.toolName, 'run_command');
+  assert.deepEqual(prompt?.input, { CommandLine: 'rm -rf build' });
+  assert.ok(messages.some((message) => message.kind === 'permission_resolved' && message.requestId === prompt?.requestId));
+  assert.deepEqual(answer, { outcome: { outcome: 'selected', optionId: 'deny' } });
+  assert.deepEqual(runtime.permissions?.listPending('app-perm'), []);
+});
+
+test('Antigravity answers permission requests itself in bypassPermissions', async () => {
+  let answer: AnyRecord | null = null;
+  const { child } = createAcpAgent({
+    'session/prompt': async (_params, agent) => {
+      answer = await agent.ask('session/request_permission', {
+        toolCall: { toolCallId: 'call-1', name: 'run_command' },
+        options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }],
+      });
+      return { stopReason: 'end_turn' };
+    },
+  });
+  const runtime = createAntigravityRuntime({ spawnProcess: () => child as never });
+  const { writer, messages } = createWriter();
+
+  await runtime.run('Go', { sessionId: 'app-bypass', permissionMode: 'bypassPermissions' }, writer, createRuntimeContext());
+
+  assert.deepEqual(answer, { outcome: { outcome: 'selected', optionId: 'allow' } });
+  assert.equal(messages.some((message) => message.kind === 'permission_request'), false);
+});
+
+test('Antigravity abort sends session/cancel, keeps the process and leaves the aborted complete to the gateway', async () => {
+  let killed = false;
+  let finishPrompt: ((value: AnyRecord) => void) | null = null;
+  let started: () => void = () => {};
+  const promptStarted = new Promise<void>((resolve) => { started = resolve; });
+  const { child, received } = createAcpAgent({
+    'session/prompt': () => new Promise((done) => {
+      finishPrompt = done;
+      started();
+    }),
+    'session/cancel': () => finishPrompt?.({ stopReason: 'cancelled' }),
+  }, { onKill: () => { killed = true; } });
+  const state = { child, received };
+  const runtime = createAntigravityRuntime({ spawnProcess: () => state.child as never });
+  const { writer, messages } = createWriter();
+  const run = runtime.run('Wait', { sessionId: 'app-abort' }, writer, createRuntimeContext());
+
+  await promptStarted;
+  assert.equal(await runtime.abort('app-abort'), true);
+  await run;
+
+  assert.equal(killed, false);
+  assert.ok(state.received?.some((message) => message.method === 'session/cancel'));
+  assert.equal(messages.some((message) => message.kind === 'complete'), false);
+});
+
+test('Antigravity kills a process that does not stop after session/cancel', async () => {
+  let signal: NodeJS.Signals | undefined;
+  let started: () => void = () => {};
+  const promptStarted = new Promise<void>((resolve) => { started = resolve; });
+  const { child } = createAcpAgent({
+    'session/prompt': () => new Promise(() => started()),
+  }, { onKill: (received) => { signal = received; } });
+  const runtime = createAntigravityRuntime({ spawnProcess: () => child as never, cancelGraceMs: 5 });
+  const run = runtime.run('Wait', { sessionId: 'app-stuck' }, createWriter().writer, createRuntimeContext());
+
+  await promptStarted;
+  assert.equal(await runtime.abort('app-stuck'), true);
+  await run;
+
+  assert.equal(signal, 'SIGTERM');
+});
+
+test('Antigravity reports a failed prompt as an error and a failed complete', async () => {
+  const { child } = createAcpAgent({
+    'session/prompt': () => {
+      throw { code: -32000, message: 'quota exhausted' };
+    },
+  });
+  const runtime = createAntigravityRuntime({ spawnProcess: () => child as never });
+  const { writer, messages } = createWriter();
+
+  await assert.rejects(runtime.run('Hi', { sessionId: 'app-err' }, writer, createRuntimeContext()), /quota exhausted/);
+
+  assert.equal(messages.find((message) => message.kind === 'error')?.content, 'quota exhausted');
+  assert.equal(messages.find((message) => message.kind === 'complete')?.exitCode, 1);
 });
 
 test('Antigravity closes an idle process after the idle period', async () => {
-  const { child } = createScriptedProcess(replyScript('agy-idle'));
+  const { child } = createAcpAgent({ 'session/prompt': replyPrompt() });
   let closed = false;
   child.once('close', () => { closed = true; });
   const runtime = createAntigravityRuntime({ spawnProcess: () => child as never, idleMs: 5 });
@@ -232,23 +383,9 @@ test('Antigravity closes an idle process after the idle period', async () => {
   assert.equal(closed, true);
 });
 
-test('Antigravity reports a failed turn as an error and a failed complete', async () => {
-  const { child } = createScriptedProcess(() => [result('agy-err', 'ERROR', 'quota exhausted')]);
-  const runtime = createAntigravityRuntime({ spawnProcess: () => child as never });
-  const { writer, messages } = createWriter();
-
-  await assert.rejects(
-    runtime.run('Hi', { sessionId: 'app-err' }, writer, createRuntimeContext()),
-    /quota exhausted/,
-  );
-
-  assert.equal(messages.find((message) => message.kind === 'error')?.content, 'quota exhausted');
-  assert.equal(messages.find((message) => message.kind === 'complete')?.exitCode, 1);
-});
-
 test('Antigravity runtime uses the configured AGY executable', { concurrency: false }, async () => {
   const previousPath = process.env.AGY_CLI_PATH;
-  const { child } = createScriptedProcess(replyScript('agy-path'));
+  const { child } = createAcpAgent({ 'session/prompt': replyPrompt() });
   let capturedCommand = '';
   const runtime = createAntigravityRuntime({
     spawnProcess: (command) => {
@@ -270,58 +407,6 @@ test('Antigravity runtime uses the configured AGY executable', { concurrency: fa
   }
 });
 
-test('Antigravity resumes with the provider-native conversation id', async () => {
-  const { child } = createScriptedProcess(replyScript('agy-existing-session'));
-  let capturedArgs: string[] = [];
-  const runtime = createAntigravityRuntime({
-    spawnProcess: (_command, args) => {
-      capturedArgs = args;
-      return child as never;
-    },
-  });
-  const { writer, getProviderSessionId } = createWriter();
-
-  await runtime.run(
-    'Continue',
-    { sessionId: 'app-session-2' },
-    writer,
-    createRuntimeContext({
-      resolveProviderSessionId: (sessionId) => (
-        sessionId === 'app-session-2' ? 'agy-existing-session' : null
-      ),
-    }),
-  );
-
-  const conversationIndex = capturedArgs.indexOf('--conversation');
-  assert.notEqual(conversationIndex, -1);
-  assert.equal(capturedArgs[conversationIndex + 1], 'agy-existing-session');
-  assert.equal(getProviderSessionId(), 'agy-existing-session');
-});
-
-test('Antigravity abort sends SIGTERM and leaves the aborted complete to the gateway', async () => {
-  let receivedSignal: NodeJS.Signals | undefined;
-  let resolveTurn: (() => void) | null = null;
-  const turnReceived = new Promise<void>((resolve) => {
-    resolveTurn = resolve;
-  });
-  const { child } = createScriptedProcess(() => {
-    resolveTurn?.();
-    return [];
-  }, (signal) => {
-    receivedSignal = signal;
-  });
-  const runtime = createAntigravityRuntime({ spawnProcess: () => child as never });
-  const { writer, messages } = createWriter();
-  const run = runtime.run('Wait', { sessionId: 'app-session-abort' }, writer, createRuntimeContext());
-
-  await turnReceived;
-  assert.equal(await runtime.abort('app-session-abort'), true);
-  await run;
-
-  assert.equal(receivedSignal, 'SIGTERM');
-  assert.equal(messages.some((message) => message.kind === 'complete'), false);
-});
-
 test('Antigravity reports model-resolution failures as terminal errors', async () => {
   const runtime = createAntigravityRuntime({
     spawnProcess: () => {
@@ -330,16 +415,11 @@ test('Antigravity reports model-resolution failures as terminal errors', async (
   });
   const { writer, messages } = createWriter();
   await assert.rejects(
-    runtime.run(
-      'Hi',
-      { sessionId: 'app-session-model-error' },
-      writer,
-      createRuntimeContext({
-        resolveResumeModel: async () => {
-          throw new Error('model lookup failed');
-        },
-      }),
-    ),
+    runtime.run('Hi', { sessionId: 'app-model-error' }, writer, createRuntimeContext({
+      resolveResumeModel: async () => {
+        throw new Error('model lookup failed');
+      },
+    })),
     /model lookup failed/,
   );
 
@@ -361,11 +441,12 @@ test('Antigravity emits one terminal lifecycle when the CLI cannot spawn', async
   const { writer, messages } = createWriter();
 
   await assert.rejects(
-    runtime.run('Hi', { sessionId: 'app-session-spawn-error' }, writer, createRuntimeContext({
+    runtime.run('Hi', { sessionId: 'app-spawn-error' }, writer, createRuntimeContext({
       isProviderInstalled: async () => false,
     })),
     /not installed/,
   );
+  await tick();
 
   assert.equal(messages.filter((message) => message.kind === 'error').length, 1);
   assert.equal(messages.filter((message) => message.kind === 'complete').length, 1);
@@ -377,27 +458,25 @@ test('Antigravity forwards the reasoning AGY writes to the transcript before the
   process.env.ANTIGRAVITY_BRAIN_DIR = brainDir;
   const logsDir = path.join(brainDir, 'agy-think', '.system_generated', 'logs');
   try {
-    const { child } = createScriptedProcess(() => {
-      // The planner row is in the transcript by the time its step ends.
-      mkdirSync(logsDir, { recursive: true });
-      appendFileSync(
-        path.join(logsDir, 'transcript_full.jsonl'),
-        `${JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', thinking: 'I should list the files.' })}\n`,
-      );
-      return [
-        { event: 'init', conversation_id: 'agy-think' },
-        step('agy-think', { step_index: 1, state: 'DONE', step_type: 'agent_response' }),
-        step('agy-think', { step_index: 2, state: 'ACTIVE', step_type: 'tool', tool_name: 'run_command', tool_info: { parameters: { CommandLine: 'ls' } } }),
-        result('agy-think'),
-      ];
-    });
+    const { child } = createAcpAgent({
+      'session/prompt': async (_params, agent) => {
+        // The planner row is in the transcript by the time its tool call starts.
+        mkdirSync(logsDir, { recursive: true });
+        appendFileSync(
+          path.join(logsDir, 'transcript_full.jsonl'),
+          `${JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', thinking: 'I should list the files.' })}\n`,
+        );
+        agent.update({ sessionUpdate: 'tool_call', toolCallId: 'call-ls', name: 'run_command', status: 'in_progress', rawInput: { CommandLine: 'ls' } });
+        return { stopReason: 'end_turn' };
+      },
+    }, { sessionId: 'agy-think' });
     const runtime = createAntigravityRuntime({ spawnProcess: () => child as never });
     const { writer, messages } = createWriter();
 
     await runtime.run('List', { sessionId: 'app-think' }, writer, createRuntimeContext());
 
     const kinds = messages.map((message) => message.kind).filter((kind) => kind !== 'status');
-    assert.deepEqual(kinds, ['session_created', 'thinking', 'stream_end', 'tool_use', 'complete']);
+    assert.deepEqual(kinds, ['session_created', 'thinking', 'tool_use', 'complete']);
     assert.equal(messages.find((message) => message.kind === 'thinking')?.content, 'I should list the files.');
   } finally {
     if (previousBrainDir === undefined) {
