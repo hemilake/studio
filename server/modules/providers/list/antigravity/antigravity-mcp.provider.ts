@@ -13,31 +13,35 @@ import {
   writeJsonConfig,
 } from '@/shared/utils.js';
 
+/**
+ * The one MCP file AGY reads (`agy mcp add` writes it too). AGY has no
+ * per-workspace MCP file: servers are global or come inside a plugin, under
+ * ~/.gemini/config/plugins/<name>/mcp_config.json, which Studio leaves alone.
+ */
+function resolveUserMcpConfigPath(): string {
+  return path.join(os.homedir(), '.gemini', 'config', 'mcp_config.json');
+}
+
 /** Antigravity MCP configuration adapter used by the provider registry. */
 export class AntigravityMcpProvider extends McpProvider {
-  /** Declares the scopes and transports supported by AGY configuration files. */
+  /** Declares the scope and transports supported by AGY configuration files. */
   constructor() {
-    super('antigravity', ['user', 'project'], ['stdio', 'http']);
+    super('antigravity', ['user'], ['stdio', 'http']);
   }
 
-  /** Reads the native MCP server map for one AGY scope. */
-  protected async readScopedServers(scope: McpScope, workspacePath: string): Promise<Record<string, unknown>> {
-    const filePath = scope === 'user'
-      ? path.join(os.homedir(), '.antigravity', 'mcp.json')
-      : path.join(workspacePath, '.antigravity', 'mcp.json');
-    const config = await readJsonConfig(filePath);
+  /** Reads the native MCP server map. */
+  protected async readScopedServers(_scope: McpScope, _workspacePath: string): Promise<Record<string, unknown>> {
+    const config = await readJsonConfig(resolveUserMcpConfigPath());
     return readObjectRecord(config.mcpServers) ?? {};
   }
 
-  /** Persists the native MCP server map for one AGY scope. */
+  /** Persists the native MCP server map, keeping the file's other keys. */
   protected async writeScopedServers(
-    scope: McpScope,
-    workspacePath: string,
+    _scope: McpScope,
+    _workspacePath: string,
     servers: Record<string, unknown>,
   ): Promise<void> {
-    const filePath = scope === 'user'
-      ? path.join(os.homedir(), '.antigravity', 'mcp.json')
-      : path.join(workspacePath, '.antigravity', 'mcp.json');
+    const filePath = resolveUserMcpConfigPath();
     const config = await readJsonConfig(filePath);
     config.mcpServers = servers;
     await writeJsonConfig(filePath, config);
@@ -99,7 +103,8 @@ export class AntigravityMcpProvider extends McpProvider {
       };
     }
 
-    const url = readOptionalString(config.url);
+    // `serverUrl` is the older key AGY still accepts.
+    const url = readOptionalString(config.url) ?? readOptionalString(config.serverUrl);
     if (url) {
       return {
         provider: 'antigravity',
