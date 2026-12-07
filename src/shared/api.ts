@@ -534,6 +534,7 @@ export const api = {
     status: () => get('/api/hemilake-setup/status'),
     saveClaudeConnection: (body: HemilakeClaudeConnectionInput) => post('/api/hemilake-setup/claude-connection', body),
     connectLake: (address: string) => post('/api/hemilake-setup/lake', { address }),
+    installAntigravityPlugin: (zip: string) => post('/api/hemilake-setup/antigravity-plugin', { zip }),
   },
 
   // Server-side settings: API keys, stored credentials, notifications, web push

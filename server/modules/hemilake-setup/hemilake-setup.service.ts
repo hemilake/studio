@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -22,6 +22,10 @@ import { getClaudeConfigDirectory, getClaudeGlobalConfigPath, readObjectRecord, 
  *   installed into Claude Code as `hemilake@hemilake-studio`. Its server is `plugin:hemilake:hemilake`, the
  *   name the hooks and the skills use; `claude mcp login plugin:hemilake:hemilake` signs it in with OAuth in
  *   Studio's terminal. Claude Code keeps the token; Studio never sees it.
+ * - The same Hemilake in Antigravity, when agy is installed: the Antigravity build the lake's Connect page hands out
+ *   (hooks, skills, the stdio bridge and client.json with a device key antigravity-<name>), uploaded here and
+ *   unpacked into ~/.gemini/config/plugins/hemilake, the folder agy reads, plus an allow rule for the lake's tools.
+ *   agy's hooks are commands that need that key: there is no OAuth path for them yet, so the console mints it.
  */
 
 export const LAKE_SERVER_NAME = 'plugin:hemilake:hemilake';
@@ -31,6 +35,8 @@ export const PLUGIN_ID = `hemilake@${PLUGIN_MARKETPLACE}`;
 export const DEFAULT_PLUGIN_URL = 'https://hemilake.com/stable/hemilake-plugin.zip';
 export const CLAUDE_INSTALL_COMMAND = 'curl -fsSL https://claude.ai/install.sh | bash';
 export const LAKE_LOGIN_COMMAND = `claude mcp login ${LAKE_SERVER_NAME}`;
+/** agy names a plugin's MCP server <plugin>_<server>; this rule lets the lake's tools run without a prompt. */
+export const ANTIGRAVITY_LAKE_RULE = 'mcp(hemilake_hemilake/*)';
 
 // The env keys a connection mode writes. Switching mode removes the other modes' keys, so a stale gateway URL
 // never outlives a switch back to the Claude account.
@@ -49,6 +55,8 @@ export type HemilakeSetupStatus = {
   claude: { installed: boolean; installCommand: string };
   connection: { mode: ClaudeConnectionMode | null; baseUrl: string | null };
   lake: { url: string | null; state: LakeState | null; loginCommand: string; plugin: boolean; duplicates: string[] };
+  /** agy installed, the Hemilake plugin in its plugins folder and the lake that plugin's client.json names. */
+  antigravity: { installed: boolean; plugin: boolean; url: string | null; connectUrl: string | null };
 };
 
 export class SetupError extends Error {
@@ -67,6 +75,7 @@ export type HemilakeSetupDependencies = {
   /** Runs Claude Code; `cwd` matters for its local-scope MCP servers, which belong to a project directory. */
   runClaude: (args: string[], cwd?: string) => Promise<CommandResult>;
   claudeInstalled: () => Promise<boolean>;
+  antigravityInstalled: () => Promise<boolean>;
   fetch: typeof fetch;
   /** Unpacks a zip into a directory that exists and is empty. */
   unzip: (zipPath: string, destination: string) => Promise<void>;
@@ -99,6 +108,10 @@ export function defaultHemilakeSetupDependencies(environment: NodeJS.ProcessEnv 
     writeText: defaultWriteText,
     runClaude,
     claudeInstalled: async () => (await runClaude(['--version'])).exitCode === 0,
+    antigravityInstalled: () => new Promise((resolve) => {
+      const cli = environment.AGY_CLI_PATH?.trim().replace(/^"(.*)"$/, '$1') || 'agy';
+      execFile(cli, ['--version'], { timeout: 10_000, env: environment }, (error) => resolve(!error));
+    }),
     fetch: globalThis.fetch,
     unzip: (zipPath, destination) => new Promise((resolve, reject) => {
       // macOS and most Linux systems ship unzip; it refuses entries that leave the destination.
@@ -223,6 +236,25 @@ export function createHemilakeSetupService(deps: HemilakeSetupDependencies) {
     return 'unknown';
   };
 
+  // agy reads plugins from ~/.gemini/config/plugins and its settings, permission rules included, from here.
+  const antigravityPluginDir = path.join(deps.homeDirectory, '.gemini', 'config', 'plugins', 'hemilake');
+  const antigravitySettingsPath = path.join(deps.homeDirectory, '.gemini', 'antigravity-cli', 'settings.json');
+
+  const readAntigravity = async (lakeUrl: string | null): Promise<HemilakeSetupStatus['antigravity']> => {
+    const [installed, manifest, client] = await Promise.all([
+      deps.antigravityInstalled(),
+      readJson(path.join(antigravityPluginDir, 'plugin.json')).catch(() => ({})),
+      readJson(path.join(antigravityPluginDir, 'client.json')).catch(() => ({})),
+    ]);
+    const connectUrl = lakeUrl && URL.canParse(lakeUrl) ? `${new URL(lakeUrl).origin}/connect` : null;
+    return {
+      installed,
+      plugin: readOptionalString((manifest as Record<string, unknown>).name) === 'hemilake',
+      url: readOptionalString((client as Record<string, unknown>).url) ?? null,
+      connectUrl,
+    };
+  };
+
   const getStatus = async (): Promise<HemilakeSetupStatus> => {
     const installed = await deps.claudeInstalled();
     const lake = await readLake();
@@ -238,6 +270,7 @@ export function createHemilakeSetupService(deps: HemilakeSetupDependencies) {
           ? (await sameLakeServers(new URL(lake.url).origin)).map((server) => server.name)
           : [],
       },
+      antigravity: await readAntigravity(lake.url),
     };
   };
 
@@ -395,5 +428,65 @@ export function createHemilakeSetupService(deps: HemilakeSetupDependencies) {
     return { url: resource, loginCommand: LAKE_LOGIN_COMMAND, replaced };
   };
 
-  return { getStatus, saveConnection, connectLake };
+  /**
+   * Installs the Antigravity build of the plugin the lake's Connect page hands out (a `hemilake/` folder, or its
+   * contents, with client.json inside) into agy's plugins folder, replacing any earlier copy whole, and allows the
+   * lake's tools in agy's settings. `zipBase64` is the downloaded file as the browser read it.
+   */
+  const installAntigravityPlugin = async (zipBase64: string) => {
+    const zip = Buffer.from(zipBase64.replace(/^data:[^,]*,/, ''), 'base64');
+    if (zip.length < 22 || zip.readUInt32LE(0) !== 0x04034b50) {
+      throw new SetupError('That is not a zip file. Download the Antigravity build from your Hemilake\'s Connect page and pick that file.');
+    }
+    const pluginsDir = path.dirname(antigravityPluginDir);
+    await mkdir(pluginsDir, { recursive: true });
+    const staging = await mkdtemp(path.join(pluginsDir, '.hemilake-new-'));
+    try {
+      const zipPath = path.join(staging, 'plugin.zip');
+      await writeFile(zipPath, zip);
+      const unpacked = path.join(staging, 'unpacked');
+      await mkdir(unpacked);
+      await deps.unzip(zipPath, unpacked);
+      const exists = (file: string) => access(file).then(() => true, () => false);
+      const root = (await exists(path.join(unpacked, 'hemilake', 'plugin.json'))) ? path.join(unpacked, 'hemilake') : unpacked;
+      if (!(await exists(path.join(root, 'plugin.json')))) {
+        throw new SetupError(
+          (await exists(path.join(root, '.claude-plugin', 'plugin.json')))
+            ? 'That is the Claude build of the plugin. On your Hemilake\'s Connect page pick the Antigravity build.'
+            : 'That zip is not the Hemilake plugin for Antigravity.',
+        );
+      }
+      const manifest = readObjectRecord(JSON.parse(await readFile(path.join(root, 'plugin.json'), 'utf8')));
+      if (readOptionalString(manifest?.name) !== 'hemilake' || !(await exists(path.join(root, 'hooks.json')))) {
+        throw new SetupError('That zip is not the Hemilake plugin for Antigravity.');
+      }
+      let client: Record<string, unknown> | null = null;
+      try {
+        client = readObjectRecord(JSON.parse(await readFile(path.join(root, 'client.json'), 'utf8')));
+      } catch {
+        client = null;
+      }
+      const url = readOptionalString(client?.url);
+      if (!url || !readOptionalString(client?.token)) {
+        throw new SetupError('That plugin has no key for your Hemilake. Download it from your Hemilake\'s Connect page, where naming the machine adds the key.');
+      }
+      await chmod(path.join(root, 'client.json'), 0o600);
+      await rm(antigravityPluginDir, { recursive: true, force: true });
+      await rename(root, antigravityPluginDir);
+    } finally {
+      await rm(staging, { recursive: true, force: true });
+    }
+
+    const settings = await readJson(antigravitySettingsPath);
+    const permissions = readObjectRecord(settings.permissions) ?? {};
+    const allow = Array.isArray(permissions.allow) ? permissions.allow.filter((entry) => typeof entry === 'string') : [];
+    if (!allow.includes(ANTIGRAVITY_LAKE_RULE)) {
+      settings.permissions = { ...permissions, allow: [...allow, ANTIGRAVITY_LAKE_RULE] };
+      await deps.writeText(antigravitySettingsPath, `${JSON.stringify(settings, null, 2)}\n`);
+    }
+    const client = await readJson(path.join(antigravityPluginDir, 'client.json'));
+    return { url: readOptionalString(client.url) ?? null, path: antigravityPluginDir };
+  };
+
+  return { getStatus, saveConnection, connectLake, installAntigravityPlugin };
 }

@@ -48,6 +48,7 @@ async function harness(overrides: Partial<HemilakeSetupDependencies> = {}, files
       return { exitCode: 0, stdout: '', stderr: '' };
     },
     claudeInstalled: async () => true,
+    antigravityInstalled: async () => true,
     fetch: (async (url: string, init?: { headers?: Record<string, string> }) => {
       fetchCalls.push({ url, headers: init?.headers ?? {} });
       const answer = responses[url];
@@ -253,4 +254,97 @@ test('without Claude Code the lake cannot be added', async () => {
   const h = await harness({ claudeInstalled: async () => false });
   await assert.rejects(h.service.connectLake('elena.cloud.hemilake.app'), /Install Claude Code first/);
   await h.cleanup();
+});
+
+/** Unzip stub that lays out the Antigravity build the lake's Connect page hands out. */
+function antigravityBuild(options: { client?: Record<string, string> | null; folder?: boolean; claude?: boolean } = {}) {
+  return async (_zipPath: string, destination: string) => {
+    const root = options.folder === false ? destination : path.join(destination, 'hemilake');
+    if (options.claude) {
+      // The Claude build has its manifest at the zip's root.
+      await mkdir(path.join(destination, '.claude-plugin'), { recursive: true });
+      await writeFile(path.join(destination, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'hemilake' }));
+      return;
+    }
+    await mkdir(path.join(root, 'hooks'), { recursive: true });
+    await mkdir(path.join(root, 'skills', 'gmail'), { recursive: true });
+    await writeFile(path.join(root, 'plugin.json'), JSON.stringify({ name: 'hemilake' }));
+    await writeFile(path.join(root, 'hooks.json'), JSON.stringify({ hemilake: {} }));
+    await writeFile(path.join(root, 'mcp_config.json'), JSON.stringify({ mcpServers: { hemilake: { command: 'python3' } } }));
+    await writeFile(path.join(root, 'skills', 'gmail', 'SKILL.md'), '# Gmail');
+    if (options.client !== null) {
+      await writeFile(path.join(root, 'client.json'), JSON.stringify(options.client ?? { url: `${LAKE}/mcp`, token: 'hm_secret' }));
+    }
+  };
+}
+
+const ZIP_BASE64 = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(40)]).toString('base64');
+
+test("the Antigravity build goes into agy's plugins folder whole, with the lake's tools allowed", async () => {
+  const { service, home, read, cleanup } = await harness({ unzip: antigravityBuild() }, {
+    '.gemini/config/plugins/hemilake/old-file': 'from an earlier copy',
+    '.gemini/antigravity-cli/settings.json': JSON.stringify({ colorScheme: 'dark', permissions: { allow: ['command(ls)'] } }),
+  });
+  try {
+    const result = await service.installAntigravityPlugin(ZIP_BASE64);
+    assert.equal(result.url, `${LAKE}/mcp`);
+    const pluginDir = path.join(home, '.gemini', 'config', 'plugins', 'hemilake');
+    assert.equal(result.path, pluginDir);
+    assert.equal(JSON.parse(await read('.gemini/config/plugins/hemilake/plugin.json')).name, 'hemilake');
+    assert.equal(await read('.gemini/config/plugins/hemilake/skills/gmail/SKILL.md'), '# Gmail');
+    await assert.rejects(read('.gemini/config/plugins/hemilake/old-file'));
+    const settings = JSON.parse(await read('.gemini/antigravity-cli/settings.json'));
+    assert.equal(settings.colorScheme, 'dark');
+    assert.deepEqual(settings.permissions.allow, ['command(ls)', 'mcp(hemilake_hemilake/*)']);
+    const leftovers = (await import('node:fs/promises')).readdir(path.join(home, '.gemini', 'config', 'plugins'));
+    assert.deepEqual(await leftovers, ['hemilake']);
+
+    const status = await service.getStatus();
+    assert.equal(status.antigravity.plugin, true);
+    assert.equal(status.antigravity.url, `${LAKE}/mcp`);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('a zip with the plugin at its root installs too', async () => {
+  const { service, read, cleanup } = await harness({ unzip: antigravityBuild({ folder: false }) });
+  try {
+    await service.installAntigravityPlugin(ZIP_BASE64);
+    assert.equal(JSON.parse(await read('.gemini/config/plugins/hemilake/client.json')).token, 'hm_secret');
+  } finally {
+    await cleanup();
+  }
+});
+
+test('the Antigravity plugin without client.json, the Claude build, or something else installs nothing', async () => {
+  for (const [unzip, message] of [
+    [antigravityBuild({ client: null }), /no key/],
+    [antigravityBuild({ claude: true }), /Claude build/],
+  ] as const) {
+    const { service, read, cleanup } = await harness({ unzip });
+    try {
+      await assert.rejects(service.installAntigravityPlugin(ZIP_BASE64), (error: unknown) => error instanceof SetupError && message.test(error.message));
+      await assert.rejects(read('.gemini/config/plugins/hemilake/plugin.json'));
+    } finally {
+      await cleanup();
+    }
+  }
+  const { service, cleanup } = await harness({ unzip: antigravityBuild() });
+  try {
+    await assert.rejects(service.installAntigravityPlugin(Buffer.from('not a zip').toString('base64')), /not a zip/);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('status reports agy and the Connect page of the lake', async () => {
+  const { service, cleanup } = await harness({ antigravityInstalled: async () => false });
+  try {
+    await service.connectLake('elena.cloud.hemilake.app');
+    const status = await service.getStatus();
+    assert.deepEqual(status.antigravity, { installed: false, plugin: false, url: null, connectUrl: `${LAKE}/connect` });
+  } finally {
+    await cleanup();
+  }
 });
