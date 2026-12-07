@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Badge, Button, LLMProviderLogo } from '@/shared/ui';
 import { ClaudeConnectionPanel, HemilakeLakePanel, useHemilakeSetup } from '@/modules/hemilake-setup';
+import AntigravityAccountsSection from '@/modules/settings/tabs/agents-settings/sections/content/AntigravityAccountsSection';
 import CodexAccountsSection from '@/modules/settings/tabs/agents-settings/sections/content/CodexAccountsSection';
 import type { AgentProvider, ProviderAuthStatus } from '@/shared/types';
 
@@ -123,6 +124,9 @@ export default function AccountContent({ agent, authStatus, onLogin }: AccountCo
 
       {/* Fork (Hemilake Studio): several Codex accounts with usage-aware routing. */}
       {agent === 'codex' && <CodexAccountsSection />}
+
+      {/* Fork (Hemilake Studio): several Antigravity accounts, each signed in with its own HOME for agy. */}
+      {agent === 'antigravity' && <AntigravityAccountsSection />}
 
       {/* Fork (Hemilake): without hemi, how Claude connects and the owner's Hemilake, as in the first-run setup. */}
       {agent === 'claude' && <StandaloneClaudeSetup />}

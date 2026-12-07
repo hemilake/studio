@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from 'express';
 
+import { antigravityAccountsService } from '@/modules/providers/list/antigravity/accounts/antigravity-accounts.service.js';
 import { codexAccountsService } from '@/modules/providers/list/codex/accounts/codex-accounts.service.js';
 import { providerAuthService } from '@/modules/providers/services/provider-auth.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
@@ -608,6 +609,71 @@ router.post(
   '/codex/accounts/:accountId/refresh',
   asyncHandler(async (req: Request, res: Response) => {
     const usage = await codexAccountsService.refresh(parseAccountId(req.params.accountId));
+    res.json(createApiSuccessResponse({ usage }));
+  }),
+);
+
+// Fork (Hemilake Studio): several Antigravity accounts, each signed in with its own HOME for agy.
+router.get(
+  '/antigravity/accounts',
+  asyncHandler(async (req: Request, res: Response) => {
+    res.json(createApiSuccessResponse(await antigravityAccountsService.list({ refresh: req.query.refresh === '1' })));
+  }),
+);
+
+router.post(
+  '/antigravity/accounts',
+  asyncHandler(async (req: Request, res: Response) => {
+    const body = readBody(req.body);
+    const result = await antigravityAccountsService.create(typeof body.label === 'string' ? body.label : '');
+    res.status(201).json(createApiSuccessResponse(result));
+  }),
+);
+
+router.put(
+  '/antigravity/accounts/settings',
+  asyncHandler(async (req: Request, res: Response) => {
+    const body = readBody(req.body);
+    await antigravityAccountsService.updateSettings({
+      primaryAccountId: typeof body.primaryAccountId === 'string' ? body.primaryAccountId : undefined,
+      order: Array.isArray(body.order) ? body.order.filter((id): id is string => typeof id === 'string') : undefined,
+    });
+    res.json(createApiSuccessResponse(await antigravityAccountsService.list()));
+  }),
+);
+
+router.patch(
+  '/antigravity/accounts/:accountId',
+  asyncHandler(async (req: Request, res: Response) => {
+    const body = readBody(req.body);
+    const account = await antigravityAccountsService.update(parseAccountId(req.params.accountId), {
+      label: typeof body.label === 'string' ? body.label : undefined,
+      enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
+    });
+    res.json(createApiSuccessResponse({ account }));
+  }),
+);
+
+router.delete(
+  '/antigravity/accounts/:accountId',
+  asyncHandler(async (req: Request, res: Response) => {
+    await antigravityAccountsService.remove(parseAccountId(req.params.accountId));
+    res.json(createApiSuccessResponse({ removed: true }));
+  }),
+);
+
+router.get(
+  '/antigravity/accounts/:accountId/login-command',
+  asyncHandler(async (req: Request, res: Response) => {
+    const loginCommand = await antigravityAccountsService.getLoginCommand(parseAccountId(req.params.accountId));
+    res.json(createApiSuccessResponse({ loginCommand }));
+  }),
+);
+
+router.post(
+  '/antigravity/accounts/:accountId/refresh',
+  asyncHandler(async (req: Request, res: Response) => {
+    const usage = await antigravityAccountsService.refresh(parseAccountId(req.params.accountId));
     res.json(createApiSuccessResponse({ usage }));
   }),
 );
