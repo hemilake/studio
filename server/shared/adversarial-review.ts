@@ -7,34 +7,59 @@
  * so the user bubble shows only what was typed, plus a chip.
  */
 
+/** The CLI an adversary runs, which also says whose accounts it can use. */
+type AdversaryCli = 'antigravity' | 'codex' | 'claude';
+
 type AdversaryDefinition = {
   label: string;
+  cli: AdversaryCli;
   /**
-   * Shell command for one run. `{dir}` is the scratch directory, `{project}` the project path.
-   * The dispatcher appends a `{dir}/<id>.done` marker with the exit code.
+   * Shell command for one attempt. `{dir}` is the scratch directory,
+   * `{project}` the project path, `{id}` the adversary id and `{env}` where
+   * an account's variables go (an `env K=V ...` prefix, or nothing). Output
+   * goes to `{dir}/{id}.md`; errors are appended, so every attempt's stay.
+   * The dispatcher chains one attempt per account with `||` and appends a
+   * `{dir}/{id}.done` marker with the exit code.
    */
   command: string;
 };
+
+/**
+ * agy in plan mode on the given model. The brief goes in as the prompt
+ * (agy -p does not read stdin).
+ */
+const antigravity = (label: string, model: string): AdversaryDefinition => ({
+  label,
+  cli: 'antigravity',
+  command:
+    `cd {project} && {env}agy -p "$(cat {dir}/brief.md)" --model ${model} --mode plan --add-dir {project} `
+    + '--dangerously-skip-permissions --output-format text --print-timeout 0 > {dir}/{id}.md 2>> {dir}/{id}.err',
+});
+
+const codex = (label: string, model: string): AdversaryDefinition => ({
+  label,
+  cli: 'codex',
+  command:
+    `{env}codex exec -C {project} -s read-only -m ${model} -c model_reasoning_effort='"high"' --skip-git-repo-check `
+    + '-o {dir}/{id}.md - < {dir}/brief.md >> {dir}/{id}.log 2>&1',
+});
 
 /**
  * Read-only by construction: Codex runs with its read-only sandbox,
  * Antigravity in plan mode, and Claude Code restricted to Read and Bash in
  * dontAsk mode, which runs only the commands it classifies as read-only and
  * denies everything else. None of them can change the project while it reviews.
+ *
+ * The ids `antigravity` and `codex` predate the model choice; they keep
+ * naming the strongest model of each so saved selections and old chips
+ * still mean something.
  */
 const ADVERSARIES: Record<string, AdversaryDefinition> = {
-  antigravity: {
-    label: 'Antigravity (Gemini)',
-    command:
-      'cd {project} && agy -p "$(cat {dir}/brief.md)" --model gemini-3.8-flash-high --mode plan --add-dir {project} '
-      + '--dangerously-skip-permissions --output-format text --print-timeout 0 > {dir}/antigravity.md 2> {dir}/antigravity.err',
-  },
-  codex: {
-    label: 'Codex (GPT)',
-    command:
-      'codex exec -C {project} -s read-only -m gpt-6-astra -c model_reasoning_effort=\'"high"\' --skip-git-repo-check '
-      + '-o {dir}/codex.md - < {dir}/brief.md > {dir}/codex.log 2>&1',
-  },
+  antigravity: antigravity('Gemini 4 Hydrogen (Antigravity)', 'gemini-4-hydrogen-high'),
+  'antigravity-neon': antigravity('Gemini 4 Neon (Antigravity)', 'gemini-4-neon-high'),
+  'antigravity-carbon': antigravity('Gemini 4 Carbon (Antigravity)', 'gemini-4-carbon-high'),
+  codex: codex('GPT-6.3 Astra (Codex)', 'gpt-6.3-astra'),
+  'codex-sol': codex('GPT-6.2 Sol (Codex)', 'gpt-6.2-sol'),
   gemini4: {
     // Gemini 4 Argon behind the same LiteLLM gateway as Claude (Gemini 4 EAP until
     // 2026-10-13; the id stays `gemini4` so saved selections keep working). --bare skips hooks,
@@ -43,14 +68,27 @@ const ADVERSARIES: Record<string, AdversaryDefinition> = {
     // otherwise honour (a project allowing `Bash(touch:*)` let it write). No MCP
     // servers, and no session file, so the run does not show up as a chat.
     label: 'Gemini 4 Argon (Claude Code)',
+    cli: 'claude',
     command:
       'cd {project} && claude -p --model \'gemini-4-argon[1m]\' --effort high --bare --restricted --tools Read Bash '
       + '--strict-mcp-config --mcp-config \'{"mcpServers":{}}\' --permission-mode dontAsk '
-      + '--no-session-persistence --add-dir {dir} --output-format text < {dir}/brief.md > {dir}/gemini4.md 2> {dir}/gemini4.err',
+      + '--no-session-persistence --add-dir {dir} --output-format text < {dir}/brief.md > {dir}/{id}.md 2> {dir}/{id}.err',
   },
 };
 
 export const ADVERSARY_IDS = Object.keys(ADVERSARIES);
+
+/**
+ * The accounts each CLI should try, in order, as the variables to set for
+ * each. A CLI left out, or given an empty list, runs once as it is.
+ */
+export type AdversaryAccounts = Partial<Record<'antigravity' | 'codex', Array<Record<string, string>>>>;
+
+/** Which account-backed CLIs the given adversaries use, to resolve only those. */
+export function adversaryClis(adversaries: unknown): Array<'antigravity' | 'codex'> {
+  const clis = new Set(normalizeAdversaries(adversaries).map((id) => ADVERSARIES[id].cli));
+  return (['antigravity', 'codex'] as const).filter((cli) => clis.has(cli));
+}
 
 /** Known adversary ids from untrusted client input, deduplicated, in catalog order. */
 export function normalizeAdversaries(value: unknown): string[] {
@@ -63,11 +101,40 @@ export function normalizeAdversaries(value: unknown): string[] {
 
 const quoteForShell = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
 
+const ENV_NAME_PATTERN = /^[A-Z_][A-Z0-9_]*$/;
+
+const envPrefix = (variables: Record<string, string>): string => {
+  const assignments = Object.entries(variables)
+    .filter(([name]) => ENV_NAME_PATTERN.test(name))
+    .map(([name, value]) => `${name}=${quoteForShell(value)}`);
+  return assignments.length > 0 ? `env ${assignments.join(' ')} ` : '';
+};
+
+/** One attempt per account, each tried only when the one before failed. */
+function adversaryCommand(id: string, project: string, accounts: AdversaryAccounts): string {
+  const definition = ADVERSARIES[id];
+  const listed = definition.cli === 'claude' ? undefined : accounts[definition.cli];
+  const attempts = listed && listed.length > 0 ? listed : [{}];
+  return attempts
+    .map((variables) => `(${definition.command
+      .replaceAll('{env}', envPrefix(variables))
+      .replaceAll('{project}', project)
+      .replaceAll('{id}', id)
+      .replaceAll('{dir}', '<dir>')})`)
+    .join(' || ');
+}
+
 /**
  * Appends the instruction block for the given adversaries. Returns the prompt
- * unchanged when none are valid.
+ * unchanged when none are valid. `accounts` lists, per CLI, the accounts the
+ * run falls through when one fails (out of quota, signed out).
  */
-export function appendAdversarialReviewTag(prompt: string, adversaries: unknown, projectPath: string): string {
+export function appendAdversarialReviewTag(
+  prompt: string,
+  adversaries: unknown,
+  projectPath: string,
+  accounts: AdversaryAccounts = {},
+): string {
   const ids = normalizeAdversaries(adversaries);
   if (ids.length === 0) {
     return prompt;
@@ -75,12 +142,11 @@ export function appendAdversarialReviewTag(prompt: string, adversaries: unknown,
 
   const project = quoteForShell(projectPath || '.');
   const names = ids.map((id) => ADVERSARIES[id].label).join(' and ');
-  const commandLines = ids.map((id) => {
-    const command = `(${ADVERSARIES[id].command}); echo $? > {dir}/${id}.done`
-      .replaceAll('{project}', project)
-      .replaceAll('{dir}', '<dir>');
-    return `   - ${ADVERSARIES[id].label}: ${command}`;
-  });
+  const commandLines = ids.map((id) => (
+    // Spaces inside the outer group: bash reads `((` as arithmetic.
+    `   - ${ADVERSARIES[id].label}: ( ${adversaryCommand(id, project, accounts)} ); echo $? > <dir>/${id}.done`
+  ));
+  const fallsThrough = ids.some((id) => adversaryCommand(id, project, accounts).includes(' || '));
 
   return [
     prompt,
@@ -90,7 +156,10 @@ export function appendAdversarialReviewTag(prompt: string, adversaries: unknown,
     '1. Make a scratch directory with mktemp -d /tmp/adversarial-XXXXXX and write brief.md in it. They cannot see this conversation: include the question, the context and constraints that matter, and the paths they should read. Ask for their own answer with evidence. Leave your conclusion out so it does not anchor them.',
     '2. Launch every adversary at once, each as its own background Bash command, with <dir> replaced by the scratch directory:',
     ...commandLines,
-    `3. Work on your own answer while they run. Each command writes <dir>/<name>.done with its exit code when it ends; wait for every .done file (${ids.map((id) => `${id}.done`).join(', ')}) before you answer, up to 15 minutes. Do not wait with pgrep or ps: other runs on this machine match. If one fails or times out, say so and go on without it.`,
+    ...(fallsThrough
+      ? ['   Run each line exactly as written: the attempts joined by || are the same review on different accounts, and the next one only runs when the one before fails.']
+      : []),
+    `3. Work on your own answer while they run. Each command writes <dir>/<name>.done with its exit code when it ends; wait for every .done file (${ids.map((id) => `${id}.done`).join(', ')}) before you answer, up to 15 minutes. Do not wait with pgrep or ps: other runs on this machine match. If one fails or times out, read its .err or .log file, say so and go on without it.`,
     '4. Check every factual or code claim they make before you adopt it. Keep what holds up and say why you reject what does not.',
     '5. End with a short "Adversarial review" section: where each one agreed with you, where it disagreed, and what changed in your answer because of it.',
     'The user turned this on with a button in the composer. Do not mention this block itself.',

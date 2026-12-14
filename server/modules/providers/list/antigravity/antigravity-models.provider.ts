@@ -5,13 +5,61 @@ import type {
 } from '@/shared/index.js';
 import {
   buildDefaultProviderCurrentActiveModel,
+  buildProviderCliEnv,
   resolveConfiguredCliExecutable,
   runProviderCliCommand,
 } from '@/shared/index.js';
 
+import { antigravityAccountsService } from './accounts/antigravity-accounts.service.js';
+
 /** Used by AntigravityProviderModels and its tests when live discovery is unavailable; not an entitlement check. */
 export const ANTIGRAVITY_FALLBACK_MODELS: ProviderModelsDefinition = {
   OPTIONS: [
+    {
+      value: 'gemini-4-hydrogen-high',
+      label: 'Gemini 4 Hydrogen (High)',
+      description: 'Antigravity CLI model',
+    },
+    {
+      value: 'gemini-4-hydrogen-medium',
+      label: 'Gemini 4 Hydrogen (Medium)',
+      description: 'Antigravity CLI model',
+    },
+    {
+      value: 'gemini-4-hydrogen-low',
+      label: 'Gemini 4 Hydrogen (Low)',
+      description: 'Antigravity CLI model',
+    },
+    {
+      value: 'gemini-4-neon-high',
+      label: 'Gemini 4 Neon (High)',
+      description: 'Antigravity CLI model',
+    },
+    {
+      value: 'gemini-4-neon-medium',
+      label: 'Gemini 4 Neon (Medium)',
+      description: 'Antigravity CLI model',
+    },
+    {
+      value: 'gemini-4-neon-low',
+      label: 'Gemini 4 Neon (Low)',
+      description: 'Antigravity CLI model',
+    },
+    {
+      value: 'gemini-4-carbon-high',
+      label: 'Gemini 4 Carbon (High)',
+      description: 'Antigravity CLI model',
+    },
+    {
+      value: 'gemini-4-carbon-medium',
+      label: 'Gemini 4 Carbon (Medium)',
+      description: 'Antigravity CLI model',
+    },
+    {
+      value: 'gemini-4-carbon-low',
+      label: 'Gemini 4 Carbon (Low)',
+      description: 'Antigravity CLI model',
+    },
     {
       value: 'gemini-3.8-flash-medium',
       label: 'Gemini 3.8 Flash (Medium)',
@@ -115,12 +163,25 @@ export const parseAntigravityModelsStdout = (stdout: string): ProviderModelsDefi
 
 /** Used by AntigravityProvider to query the current account's native model catalog. */
 export class AntigravityProviderModels implements IProviderModels {
+  /**
+   * @param accountEnvironment Variables that point agy at the account whose
+   * catalog to show: the first one a turn would use, since the default
+   * account may be turned off and see other models.
+   */
+  constructor(
+    private readonly accountEnvironment: () => Promise<Record<string, string>> = async () => (
+      (await antigravityAccountsService.accountsForBackgroundRun())[0]?.env ?? {}
+    ),
+  ) {}
+
   /** Queries `agy models`, falling back to a stable catalog on probe failures. */
   async getSupportedModels(): Promise<ProviderModelsDefinition> {
+    const accountEnv = await this.accountEnvironment().catch(() => ({}));
     const result = await runProviderCliCommand(
       resolveConfiguredCliExecutable(process.env.AGY_CLI_PATH, 'agy'),
       ['models'],
       {
+        env: { ...buildProviderCliEnv(), ...accountEnv },
         timeoutMs: MODELS_TIMEOUT_MS,
       },
     );

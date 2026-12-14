@@ -69,7 +69,7 @@ test('live subscription catalogs are queried again after an account change', { c
       await chmod(executablePath, 0o755);
     }
     process.env.AGY_CLI_PATH = executablePath;
-    const adapter = new AntigravityProviderModels();
+    const adapter = new AntigravityProviderModels(async () => ({}));
     await writeFile(catalogPath, 'gemini-3.7-flash-low\tGemini 3.7 Flash (Low)\n', 'utf8');
     assert.deepEqual((await adapter.getSupportedModels()).OPTIONS.map((model) => model.value),
       ['gemini-3.7-flash-low']);
@@ -105,7 +105,7 @@ test('Antigravity model discovery uses AGY_CLI_PATH', { concurrency: false }, as
     }
     process.env.AGY_CLI_PATH = executablePath;
 
-    const models = await new AntigravityProviderModels().getSupportedModels();
+    const models = await new AntigravityProviderModels(async () => ({})).getSupportedModels();
     assert.equal(models.DEFAULT, 'custom-model');
     assert.deepEqual(models.OPTIONS[0], {
       value: 'custom-model',

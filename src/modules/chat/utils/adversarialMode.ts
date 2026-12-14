@@ -13,8 +13,11 @@ export type AdversaryOption = {
 };
 
 export const ADVERSARY_OPTIONS: AdversaryOption[] = [
-  { id: 'antigravity', label: 'Antigravity', model: 'Gemini 3.8 Flash (high)' },
-  { id: 'codex', label: 'Codex', model: 'GPT-6 Astra (high)' },
+  { id: 'antigravity', label: 'Gemini 4 Hydrogen', model: 'Antigravity, high' },
+  { id: 'antigravity-neon', label: 'Gemini 4 Neon', model: 'Antigravity, high' },
+  { id: 'antigravity-carbon', label: 'Gemini 4 Carbon', model: 'Antigravity, high' },
+  { id: 'codex', label: 'GPT-6.3 Astra', model: 'Codex, high' },
+  { id: 'codex-sol', label: 'GPT-6.2 Sol', model: 'Codex, high' },
   { id: 'gemini4', label: 'Gemini 4 Argon', model: 'gemini-4-argon in Claude Code (high)' },
 ];
 

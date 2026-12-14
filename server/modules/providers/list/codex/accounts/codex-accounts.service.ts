@@ -393,6 +393,32 @@ export class CodexAccountsService {
     timer.unref?.();
   }
 
+  /**
+   * Enabled accounts in the order a run outside a chat (an adversarial
+   * review) tries them: the primary first, then the rest in order, with
+   * those known to be out of quota last. Reads no usage: the run falls
+   * through to the next account when one fails.
+   */
+  async accountsForBackgroundRun(): Promise<Array<{ id: string; env: Record<string, string> }>> {
+    const registry = await readRegistry();
+    const now = Date.now();
+    const empty = (account: CodexAccountRecord) => {
+      const usage = this.usage.get(account.id);
+      // A turn can mark an account out before any read, which remainingPercent ignores.
+      return (usage?.exhaustedUntil ?? 0) > now || remainingPercent(usage, now) === 0;
+    };
+    const enabled = registry.accounts.filter((account) => account.enabled);
+    const ordered = [
+      ...enabled.filter((account) => account.id === registry.primaryAccountId),
+      ...enabled.filter((account) => account.id !== registry.primaryAccountId),
+    ].sort((a, b) => Number(empty(a)) - Number(empty(b)));
+    await Promise.all(ordered.map(async (account) => {
+      await syncAccountHome(account.codexHome);
+      await this.mirrorTrust(account);
+    }));
+    return ordered.map((account) => ({ id: account.id, env: { CODEX_HOME: account.codexHome } }));
+  }
+
   /** Environment for a Codex process running as `account`. */
   environmentFor(account: CodexAccountRecord): Record<string, string> {
     const environment: Record<string, string> = {};

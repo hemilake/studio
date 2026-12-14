@@ -3,7 +3,12 @@ import path from 'node:path';
 import type { WebSocket } from 'ws';
 
 import { sessionsDb } from '@/modules/database/index.js';
-import { providerModelsService, sessionsService } from '@/modules/providers/index.js';
+import {
+  antigravityAccountsService,
+  codexAccountsService,
+  providerModelsService,
+  sessionsService,
+} from '@/modules/providers/index.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { connectedClients, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import {
@@ -20,7 +25,7 @@ import type {
   ProviderRuntimeWriter,
 } from '@/shared/types.js';
 import { parseIncomingJsonObject } from '@/shared/utils.js';
-import { appendAdversarialReviewTag } from '@/shared/adversarial-review.js';
+import { adversaryClis, appendAdversarialReviewTag, type AdversaryAccounts } from '@/shared/adversarial-review.js';
 
 /**
  * Trust boundary for client-supplied image attachments: chat.send options come
@@ -206,6 +211,32 @@ function resolveSendTarget(
  * `extraRuntimeOptions` is how an edited message asks the provider to resume
  * partway instead of continuing from the tip; a normal send passes nothing.
  */
+/**
+ * Fork: the Antigravity and Codex accounts configured in Studio, in the order
+ * an adversarial review tries them, so it runs on the same accounts as a chat
+ * and moves on when one is out of quota. A CLI whose accounts cannot be read
+ * runs once as it is.
+ */
+async function resolveAdversaryAccounts(adversaries: unknown): Promise<AdversaryAccounts> {
+  const clis = adversaryClis(adversaries);
+  const envs = async (load: () => Promise<Array<{ env: Record<string, string> }>>) => {
+    try {
+      return (await load()).map((account) => account.env);
+    } catch (error) {
+      console.warn('[adversarial] Could not read the accounts, running without them:', error);
+      return [];
+    }
+  };
+  const accounts: AdversaryAccounts = {};
+  if (clis.includes('antigravity')) {
+    accounts.antigravity = await envs(() => antigravityAccountsService.accountsForBackgroundRun());
+  }
+  if (clis.includes('codex')) {
+    accounts.codex = await envs(() => codexAccountsService.accountsForBackgroundRun());
+  }
+  return accounts;
+}
+
 async function dispatchRun(
   ws: WebSocket | null,
   userId: string | number | null,
@@ -247,6 +278,7 @@ async function dispatchRun(
       typedCommand,
       clientOptions.adversaries,
       String(clientOptions.cwd ?? session.project_path ?? clientOptions.projectPath ?? ''),
+      await resolveAdversaryAccounts(clientOptions.adversaries),
     )
     : typedCommand;
 

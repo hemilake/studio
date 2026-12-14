@@ -27,10 +27,10 @@ describe('ComposerAdversarialToggle', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Adversaries' }));
 
-    fireEvent.click(screen.getByRole('menuitem', { name: /Codex/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /GPT-6.3 Astra/ }));
     expect(onChangeSelection).toHaveBeenLastCalledWith(['antigravity', 'codex']);
 
-    fireEvent.click(screen.getByRole('menuitem', { name: /Antigravity/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Gemini 4 Hydrogen/ }));
     expect(onChangeSelection).toHaveBeenCalledTimes(1);
   });
 
