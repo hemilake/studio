@@ -12,3 +12,8 @@ export { sessionsService } from './services/sessions.service.js';
 
 export { initializeSessionsWatcher } from './services/sessions-watcher.service.js';
 export { closeSessionsWatcher } from './services/sessions-watcher.service.js';
+
+// Fork: the websocket module's adversarial review runs the Antigravity and
+// Codex CLIs on the accounts set up here.
+export { antigravityAccountsService } from './list/antigravity/accounts/antigravity-accounts.service.js';
+export { codexAccountsService } from './list/codex/accounts/codex-accounts.service.js';

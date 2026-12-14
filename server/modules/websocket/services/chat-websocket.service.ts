@@ -3,7 +3,12 @@ import path from 'node:path';
 import type { WebSocket } from 'ws';
 
 import { sessionsDb } from '@/modules/database/index.js';
-import { providerModelsService, sessionsService } from '@/modules/providers/index.js';
+import {
+  antigravityAccountsService,
+  codexAccountsService,
+  providerModelsService,
+  sessionsService,
+} from '@/modules/providers/index.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { connectedClients, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import {
@@ -20,8 +25,6 @@ import type {
   ProviderRuntimeWriter,
 } from '@/shared/types.js';
 import { parseIncomingJsonObject } from '@/shared/utils.js';
-import { antigravityAccountsService } from '@/modules/providers/list/antigravity/accounts/antigravity-accounts.service.js';
-import { codexAccountsService } from '@/modules/providers/list/codex/accounts/codex-accounts.service.js';
 import { adversaryClis, appendAdversarialReviewTag, type AdversaryAccounts } from '@/shared/adversarial-review.js';
 
 /**
