@@ -149,3 +149,19 @@ test('a lone default account runs without an environment override', async (t) =>
     await rm(base, { recursive: true, force: true });
   }
 });
+
+test('background runs try the primary account first and one that ran out last', async () => {
+  await withAccounts(async ({ shared, root }) => {
+    // The service is shared: forget what earlier tests left marked.
+    codexAccountsService.usage.forget('default');
+    codexAccountsService.usage.forget('acct-b');
+    const order = async () => (await codexAccountsService.accountsForBackgroundRun()).map((account) => [account.id, account.env.CODEX_HOME]);
+    assert.deepEqual(await order(), [['default', shared], ['acct-b', path.join(root, 'acct-b')]]);
+    codexAccountsService.markExhausted('default');
+    try {
+      assert.deepEqual((await order()).map(([id]) => id), ['acct-b', 'default']);
+    } finally {
+      codexAccountsService.usage.forget('default');
+    }
+  });
+});

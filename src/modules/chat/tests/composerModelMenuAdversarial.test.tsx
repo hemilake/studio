@@ -36,15 +36,15 @@ describe('ComposerModelMenu on phones', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: /^Adversarial mode/ }));
     expect(onToggle).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('menuitem', { name: /Codex/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /GPT-6.3 Astra/ }));
     expect(onChangeSelection).toHaveBeenLastCalledWith(['antigravity', 'codex']);
 
-    fireEvent.click(screen.getByRole('menuitem', { name: /^Antigravity/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Gemini 4 Hydrogen/ }));
     expect(onChangeSelection).toHaveBeenCalledTimes(1);
   });
 
   it('has no adversarial section when the provider cannot use it', () => {
     renderMenu(undefined);
-    expect(screen.queryByRole('menuitem', { name: /Codex/ })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: /GPT-6.3 Astra/ })).toBeNull();
   });
 });

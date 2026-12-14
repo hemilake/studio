@@ -7,6 +7,7 @@ export type { IProviderAuth, IProviderModels } from './interfaces.js';
 export type { ProviderAuthStatus, ProviderCurrentActiveModel, ProviderModelsDefinition } from './types.js';
 export {
   buildDefaultProviderCurrentActiveModel,
+  buildProviderCliEnv,
   resolveConfiguredCliExecutable,
   runProviderCliCommand,
 } from './utils.js';

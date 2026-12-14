@@ -463,6 +463,28 @@ export function createAntigravityAccountsService(overrides: Partial<AntigravityA
       return { account: chosen, env: environmentFor(chosen), switchedFrom: current && current !== chosen.id ? current : null };
     },
 
+    /**
+     * Enabled accounts in the order a run outside a chat (an adversarial
+     * review) tries them: the primary first, then the rest in order, with
+     * those that ran out recently last. Each comes with the variables agy
+     * needs on top of the inherited environment; none for the default account.
+     */
+    async accountsForBackgroundRun(): Promise<Array<{ id: string; env: Record<string, string> }>> {
+      const registry = await load();
+      const enabled = registry.accounts.filter((account) => account.enabled);
+      const ordered = [
+        ...enabled.filter((account) => account.id === registry.primaryAccountId),
+        ...enabled.filter((account) => account.id !== registry.primaryAccountId),
+      ].sort((a, b) => Number(isExhausted(a.id)) - Number(isExhausted(b.id)));
+      await Promise.all(ordered.map((account) => prepareHome(account)));
+      return ordered.map((account): { id: string; env: Record<string, string> } => ({
+        id: account.id,
+        env: account.id === DEFAULT_ANTIGRAVITY_ACCOUNT_ID
+          ? {}
+          : { HOME: account.home, DBUS_SESSION_BUS_ADDRESS: 'unix:path=/nonexistent' },
+      }));
+    },
+
     /** Records that an account hit its usage limit, so new turns skip it for a while. */
     markExhausted(accountId: string, untilMs?: number): void {
       exhaustedUntil.set(accountId, untilMs && untilMs > deps.now() ? untilMs : deps.now() + DEFAULT_EXHAUSTED_MS);

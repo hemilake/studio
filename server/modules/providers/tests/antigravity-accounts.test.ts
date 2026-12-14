@@ -128,6 +128,30 @@ test('turns stay on a chat\'s account, start on the primary, and skip an account
   }
 });
 
+test('background runs try the primary first, skip disabled accounts and leave ones that ran out for last', async () => {
+  const { service, cleanup, home } = await harness();
+  try {
+    await service.create('Work');
+    await service.create('Spare');
+    await service.updateSettings({ primaryAccountId: 'spare' });
+    const order = async () => (await service.accountsForBackgroundRun()).map((account) => account.id);
+    assert.deepEqual(await order(), ['spare', 'default', 'work']);
+
+    const [spare, fallback] = await service.accountsForBackgroundRun();
+    assert.deepEqual(spare.env, { HOME: path.join(home, '.cloudcli', 'antigravity-accounts', 'spare'), DBUS_SESSION_BUS_ADDRESS: 'unix:path=/nonexistent' });
+    // The account's HOME is laid out before agy runs in it.
+    assert.ok((await lstat(path.join(spare.env.HOME, '.ssh'))).isSymbolicLink());
+    // The default account runs with the inherited environment.
+    assert.deepEqual(fallback.env, {});
+
+    service.markExhausted('spare');
+    await service.update('default', { enabled: false });
+    assert.deepEqual(await order(), ['work', 'spare']);
+  } finally {
+    await cleanup();
+  }
+});
+
 test('disabled accounts are never picked, and the last one cannot be turned off', async () => {
   const { service, cleanup } = await harness();
   try {
