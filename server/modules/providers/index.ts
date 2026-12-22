@@ -10,6 +10,9 @@ export { providerModelsService } from './services/provider-models.service.js';
 // edited message's resume point, which only the providers module can read.
 export { sessionsService } from './services/sessions.service.js';
 
+// Fork: the chat gateway marks a chat private when its model always is.
+export { isClaudePrivateModel } from './list/claude/claude-private-profile.service.js';
+
 export { initializeSessionsWatcher } from './services/sessions-watcher.service.js';
 export { closeSessionsWatcher } from './services/sessions-watcher.service.js';
 

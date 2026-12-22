@@ -34,6 +34,8 @@ type ProviderCapabilities = {
    * Whether a session's transcript can be branched into an independent one.
    */
   supportsSessionForking: boolean;
+  /** Fork: whether a chat can run without Hemilake recording it. */
+  supportsPrivateMode: boolean;
 };
 
 /**
@@ -57,6 +59,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     // `forkSession` copies a transcript prefix into a new session file.
     supportsMessageEditing: true,
     supportsSessionForking: true,
+    supportsPrivateMode: true,
   },
   cursor: {
     provider: 'cursor',
@@ -70,6 +73,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsEffort: false,
     supportsMessageEditing: false,
     supportsSessionForking: false,
+    supportsPrivateMode: false,
   },
   codex: {
     provider: 'codex',
@@ -87,6 +91,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     // which is how Codex's own IDE clients do it.
     supportsMessageEditing: true,
     supportsSessionForking: true,
+    supportsPrivateMode: true,
   },
   opencode: {
     provider: 'opencode',
@@ -103,6 +108,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsEffort: true,
     supportsMessageEditing: false,
     supportsSessionForking: false,
+    supportsPrivateMode: false,
   },
   antigravity: {
     provider: 'antigravity',
@@ -116,6 +122,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsEffort: false,
     supportsMessageEditing: false,
     supportsSessionForking: false,
+    supportsPrivateMode: false,
   },
 };
 

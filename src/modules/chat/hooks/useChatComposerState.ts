@@ -65,6 +65,8 @@ type UseChatComposerStateArgs = {
    * /session/:id and records it as the current session.
    */
   onSessionEstablished?: (sessionId: string, context: SessionEstablishedContext) => void;
+  /** Fork: a chat created by this composer stays out of Hemilake. */
+  isPrivate?: boolean;
   onFileOpen?: (filePath: string, diffInfo?: unknown) => void;
   onShowSettings?: () => void;
   scrollToBottom: () => void;
@@ -191,6 +193,7 @@ export function useChatComposerState({
   sendByCtrlEnter,
   onSessionProcessing,
   onSessionEstablished,
+  isPrivate = false,
   onFileOpen,
   onShowSettings,
   scrollToBottom,
@@ -827,6 +830,7 @@ export function useChatComposerState({
             provider,
             projectPath: resolvedProjectPath,
             initialMessage: messageContent,
+            isPrivate,
           });
           if (!response.ok) {
             throw new Error(`Failed to create session (${response.status})`);
@@ -865,6 +869,7 @@ export function useChatComposerState({
           provider,
           project: selectedProject,
           summary: createdSessionName,
+          isPrivate,
         });
       }
 
@@ -951,6 +956,7 @@ export function useChatComposerState({
       onAdversariesSent,
       onSessionProcessing,
       onSessionEstablished,
+      isPrivate,
       provider,
       recordSentMessage,
       resetCommandMenuState,

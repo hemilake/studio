@@ -13,9 +13,11 @@ type SessionSummary = {
   summary: string;
   messageCount: number;
   lastActivity: string;
+  isPrivate: boolean;
 };
 
 type SessionRepositoryRow = {
+  is_private?: number;
   provider: string;
   session_id: string;
   custom_name?: string | null;
@@ -124,6 +126,7 @@ function mapSessionRowToSummary(row: SessionRepositoryRow): SessionSummary {
     summary: row.custom_name || '',
     messageCount: 0,
     lastActivity: row.updated_at ?? row.created_at ?? new Date().toISOString(),
+    isPrivate: Boolean(row.is_private),
   };
 }
 

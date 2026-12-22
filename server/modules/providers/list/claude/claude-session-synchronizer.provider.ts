@@ -3,6 +3,7 @@ import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 
 import { sessionsDb } from '@/modules/database/index.js';
+import { getClaudePrivateConfigDir, isInClaudePrivateProfile } from '@/modules/providers/list/claude/claude-private-profile.service.js';
 import {
   buildLookupMap,
   extractFirstValidJsonlData,
@@ -54,6 +55,12 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       '.jsonl',
       since ?? null
     );
+    // Fork (private chats): their transcripts live in a profile of their own.
+    files.push(...await findFilesRecursivelyCreatedAfter(
+      path.join(getClaudePrivateConfigDir(), 'projects'),
+      '.jsonl',
+      since ?? null
+    ));
 
     let processed = 0;
     for (const filePath of files) {
@@ -67,7 +74,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       }
 
       const timestamps = await readFileTimestamps(filePath);
-      sessionsDb.createSession(
+      const sessionId = sessionsDb.createSession(
         parsed.sessionId,
         this.provider,
         parsed.projectPath,
@@ -76,6 +83,9 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
         timestamps.updatedAt,
         filePath
       );
+      if (isInClaudePrivateProfile(filePath)) {
+        sessionsDb.markSessionPrivate(sessionId);
+      }
       processed += 1;
     }
 
@@ -100,7 +110,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
     }
 
     const timestamps = await readFileTimestamps(filePath);
-    return sessionsDb.createSession(
+    const sessionId = sessionsDb.createSession(
       parsed.sessionId,
       this.provider,
       parsed.projectPath,
@@ -109,6 +119,10 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       timestamps.updatedAt,
       filePath
     );
+    if (isInClaudePrivateProfile(filePath)) {
+      sessionsDb.markSessionPrivate(sessionId);
+    }
+    return sessionId;
   }
 
   /**

@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ArrowDownIcon } from 'lucide-react';
 
@@ -28,7 +29,10 @@ import {
 } from '@/shared/context/SessionProtectionContext';
 import ChatMessagesPane from '@/modules/chat/transcript/ChatMessagesPane';
 import ChatComposer from '@/modules/chat/composer/ChatComposer';
+import PrivateModeButton from '@/modules/chat/PrivateModeButton';
 import CommandResultModal from '@/modules/chat/modals/CommandResultModal';
+
+const NO_ADVERSARIES: string[] = [];
 
 type ChatInterfaceProps = {
   isActive: boolean;
@@ -45,6 +49,8 @@ type ChatInterfaceProps = {
   sendByCtrlEnter?: boolean;
   externalMessageUpdate?: number;
   newSessionTrigger?: number;
+  /** Fork: element of the workspace header where the private mode button goes. */
+  headerSlot?: HTMLElement | null;
   onTaskClick?: (...args: unknown[]) => void;
   onShowAllTasks?: (() => void) | null;
 };
@@ -69,6 +75,7 @@ function ChatInterface({
   sendByCtrlEnter,
   externalMessageUpdate,
   newSessionTrigger,
+  headerSlot,
   onShowAllTasks,
 }: ChatInterfaceProps) {
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
@@ -112,6 +119,7 @@ function ChatInterface({
     resolvePermissionModeForProvider,
     supportsMessageEditing,
     supportsSessionForking,
+    supportsPrivateMode,
   } = useChatProviderState({
     selectedSession,
     selectedProject,
@@ -170,6 +178,21 @@ function ChatInterface({
     lastSeqRef,
     sessionStore,
   });
+
+  // Fork (private chats): chosen before the first message and fixed from then
+  // on. An open chat's mode comes from its session.
+  const [privateDraft, setPrivateDraft] = useState(false);
+  const openSessionId = selectedSession?.id ?? currentSessionId;
+  const isPrivateModel = Boolean(
+    currentProviderModelOptions.find((option) => option.value === currentProviderModel)?.isPrivate,
+  );
+  const isPrivate = supportsPrivateMode
+    && (openSessionId ? Boolean(selectedSession?.isPrivate) : privateDraft || isPrivateModel);
+  useEffect(() => {
+    if (openSessionId) {
+      setPrivateDraft(false);
+    }
+  }, [openSessionId]);
 
   // Brand-new conversation: the composer allocated a stable session id via
   // the session gateway before the first send. Record it locally and put it
@@ -240,7 +263,7 @@ function ChatInterface({
     cyclePermissionMode,
     currentProviderModel,
     currentProviderEffort,
-    adversaries: turnAdversaries,
+    adversaries: isPrivate ? NO_ADVERSARIES : turnAdversaries,
     onAdversariesSent: adversarialMode.disable,
     onAdversariesRestored: adversarialMode.enable,
     isLoading: isProcessing,
@@ -251,6 +274,7 @@ function ChatInterface({
     sendByCtrlEnter,
     onSessionProcessing,
     onSessionEstablished: handleSessionEstablished,
+    isPrivate,
     onFileOpen,
     onShowSettings,
     scrollToBottom,
@@ -420,6 +444,13 @@ function ChatInterface({
 
   return (
     <PermissionContext.Provider value={permissionContextValue}>
+      {headerSlot && isActive && supportsPrivateMode && (isPrivate || !openSessionId) && createPortal(
+        <PrivateModeButton
+          isPrivate={isPrivate}
+          onToggle={openSessionId || isPrivateModel ? undefined : () => setPrivateDraft((previous) => !previous)}
+        />,
+        headerSlot,
+      )}
       <div className="flex h-full min-h-0 flex-col">
         <MarkdownWorkspaceContext.Provider value={markdownWorkspaceValue}>
         <VisualActionsContext.Provider value={visualActionsValue}>
@@ -473,7 +504,7 @@ function ChatInterface({
             // offered when the session is idle — a half-truncated transcript with
             // a live stream writing into it is not recoverable.
             onEditMessage={supportsMessageEditing && !isProcessing ? beginEditMessage : undefined}
-            onForkFromMessage={supportsSessionForking ? handleForkFromMessage : undefined}
+            onForkFromMessage={supportsSessionForking && !isPrivate ? handleForkFromMessage : undefined}
             onLoadFullTranscript={loadFullTranscript}
           />
         </VisualActionsContext.Provider>
@@ -508,7 +539,7 @@ function ChatInterface({
           effort={currentProviderEffort}
           availableEffortOptions={currentProviderEffortOptions}
           onSelectEffort={handleSelectComposerEffort}
-          adversarialMode={canUseAdversaries ? {
+          adversarialMode={canUseAdversaries && !isPrivate ? {
             enabled: adversarialMode.enabled,
             selection: adversarialMode.selection,
             onToggle: adversarialMode.toggle,
