@@ -83,6 +83,8 @@ export type ProviderModelOption = {
   recordId?: number;
   /** True for user-created rows; false for immutable CloudCLI defaults. */
   isCustom?: boolean;
+  /** Fork: chats with this model are always private. */
+  isPrivate?: boolean;
   effort?: {
     default?: string;
     values: {
@@ -251,6 +253,7 @@ export type SessionUpsertedEvent = {
     summary: string;
     messageCount: number;
     lastActivity: string;
+    isPrivate: boolean;
   };
   project: SessionUpsertedProject | null;
   timestamp: string;

@@ -156,6 +156,12 @@
     "adversarialOn": "Adversarial mode on: {{names}}",
     "adversarialOff": "Adversarial mode: ask {{names}} too"
   },
+  "privateMode": {
+    "label": "Private mode",
+    "badge": "Private",
+    "on": "Private mode: Hemilake does not record this chat or add context to it. It stays in your Studio list.",
+    "off": "Private mode: start this chat without Hemilake recording it"
+  },
   "providerSelection": {
     "title": "Choose Your AI Assistant",
     "description": "Select a provider to start a new conversation",

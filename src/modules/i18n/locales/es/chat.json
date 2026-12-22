@@ -148,6 +148,12 @@
     "adversarialOn": "Modo adversarial activo: {{names}}",
     "adversarialOff": "Modo adversarial: preguntar también a {{names}}"
   },
+  "privateMode": {
+    "label": "Modo privado",
+    "badge": "Privado",
+    "on": "Modo privado: Hemilake no guarda este chat ni le añade contexto. Sigue en tu lista de Studio.",
+    "off": "Modo privado: empieza este chat sin que Hemilake lo guarde"
+  },
   "providerSelection": {
     "title": "Elige tu asistente de IA",
     "description": "Selecciona un proveedor para iniciar una conversación nueva",

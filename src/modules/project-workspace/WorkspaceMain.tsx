@@ -67,6 +67,9 @@ function WorkspaceMain({
   // so that re-clicking the same folder is a new request the tree acts on.
   const [revealDirectory, setRevealDirectory] = useState<DirectoryRevealRequest | null>(null);
 
+  // Fork: ChatInterface owns private mode and renders its button up here.
+  const [chatActionsSlot, setChatActionsSlot] = useState<HTMLElement | null>(null);
+
   const shouldShowTasksTab = Boolean(tasksEnabled && isTaskMasterInstalled);
   const shouldShowBrowserTab = browserUseEnabled;
 
@@ -147,6 +150,7 @@ function WorkspaceMain({
         shouldShowBrowserTab={shouldShowBrowserTab}
         isMobile={isMobile}
         onMenuClick={onMenuClick}
+        chatActionsRef={setChatActionsSlot}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -155,6 +159,7 @@ function WorkspaceMain({
             <WorkspaceErrorBoundary showDetails>
               <ChatInterface
                 isActive={activeTab === 'chat'}
+                headerSlot={chatActionsSlot}
                 selectedProject={selectedProject}
                 selectedSession={selectedSession}
                 ws={ws}
