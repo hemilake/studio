@@ -19,7 +19,7 @@ export default function PrivateModeButton({ isPrivate, onToggle }: PrivateModeBu
     : t('privateMode.off', { defaultValue: 'Private mode: start this chat without Hemilake recording it' });
 
   return (
-    <Tooltip content={hint} position="bottom" className="max-w-64 whitespace-normal">
+    <Tooltip content={hint} position="left" className="w-72 whitespace-normal">
       <button
         type="button"
         onClick={onToggle}
