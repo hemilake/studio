@@ -202,7 +202,13 @@ export const api = {
   // config endpoint removed - no longer needed (frontend uses window.location)
   // After the projectName → projectId migration the path/query identifier is
   // the DB-assigned `projectId`; parameter names reflect that for clarity.
-  projects: () => get('/api/projects'),
+  /**
+   * `skipSynchronization` answers from the session index alone. Without it the
+   * server walks every transcript on disk first, which takes seconds on a
+   * machine with a long history.
+   */
+  projects: ({ skipSynchronization = false }: { skipSynchronization?: boolean } = {}) =>
+    get(skipSynchronization ? '/api/projects?skipSynchronization=1' : '/api/projects'),
   archivedProjects: () => get('/api/projects/archived'),
   projectSessions: (
     projectId: string,

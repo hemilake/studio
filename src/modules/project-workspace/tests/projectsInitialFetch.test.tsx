@@ -20,7 +20,7 @@ const projectsResponse = vi.fn();
 
 vi.mock('@/shared/api', () => ({
   api: {
-    projects: () => projectsResponse(),
+    projects: (options?: { skipSynchronization?: boolean }) => projectsResponse(options),
     projectTaskmaster: () => Promise.resolve({ ok: false }),
     sessionDetails: () => Promise.resolve({ ok: false }),
     projectSessions: () => Promise.resolve({ ok: false }),
@@ -101,4 +101,38 @@ test('an explicit refresh still reaches the server after the mount fetch', async
   await result.current.refreshProjectsSilently();
 
   assert.equal(projectsResponse.mock.calls.length, 2);
+});
+
+test('the mount fetch reads the index without waiting for a disk scan', async () => {
+  const { result } = await renderProjectsState();
+
+  await waitFor(() => {
+    assert.equal(result.current.isLoadingProjects, false);
+  });
+
+  assert.deepEqual(projectsResponse.mock.calls, [[{ skipSynchronization: true }]]);
+});
+
+test('an empty index falls back to a full scan behind the loading screen', async () => {
+  let finishScan: () => void = () => {};
+  projectsResponse.mockImplementation((options?: { skipSynchronization?: boolean }) => (
+    options?.skipSynchronization
+      ? Promise.resolve({ ok: true, json: async () => [] })
+      : new Promise((resolve) => {
+        finishScan = () => resolve({ ok: true, json: async () => [buildProject()] });
+      })
+  ));
+
+  const { result } = await renderProjectsState();
+
+  await waitFor(() => {
+    assert.equal(projectsResponse.mock.calls.length, 2);
+  });
+  assert.equal(result.current.isLoadingProjects, true);
+
+  finishScan();
+  await waitFor(() => {
+    assert.equal(result.current.isLoadingProjects, false);
+  });
+  assert.equal(result.current.projects.length, 1);
 });
