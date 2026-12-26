@@ -45,7 +45,12 @@ type SessionUpsertedEvent = ServerEvent & {
 
 type FetchProjectsOptions = {
   showLoadingState?: boolean;
+  /** Read the server's session index as it is, without waiting for a disk scan. */
+  skipSynchronization?: boolean;
 };
+
+/** Leaves the first seconds to the chat being opened before the full disk scan starts. */
+const STARTUP_SCAN_DELAY_MS = 5_000;
 
 type RegisterOptimisticSessionArgs = {
   sessionId: string;
@@ -424,6 +429,7 @@ export function useProjectsState({
    * on every refresh.
    */
   const mountFetchStartedRef = useRef(false);
+  const startupScanTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /**
    * Ref mirrors for state the websocket subscription handler needs.
    *
@@ -493,22 +499,27 @@ export function useProjectsState({
     });
   }, []);
 
-  const fetchProjects = useCallback(async ({ showLoadingState = true }: FetchProjectsOptions = {}) => {
+  const fetchProjects = useCallback(async ({
+    showLoadingState = true,
+    skipSynchronization = false,
+  }: FetchProjectsOptions = {}) => {
     // Claimed before the request starts and read again in `finally`, so the
     // loading flag is only ever cleared by the response that actually wrote
     // `projects`.
     const requestId = (projectsRequestIdRef.current += 1);
+    let hasProjects = false;
 
     try {
       if (showLoadingState) {
         setIsLoadingProjects(true);
       }
-      const response = await api.projects();
+      const response = await api.projects({ skipSynchronization });
       const projectData = (await response.json()) as Project[];
 
       if (projectsRequestIdRef.current !== requestId) {
-        return;
+        return true;
       }
+      hasProjects = projectData.length > 0;
 
       setProjects((prevProjects) => {
         const projectsWithTaskMaster = mergeTaskMasterCache(projectData, prevProjects);
@@ -555,10 +566,15 @@ export function useProjectsState({
       // — the websocket's reconnect re-sync, a command-palette refresh, React's
       // StrictMode double-mount — supersedes the initial fetch and used to
       // trigger exactly that flash.
-      if (projectsRequestIdRef.current === requestId) {
+      //
+      // An index-only read that found nothing keeps it up too: the index may
+      // still be filling, and the caller follows up with a full scan.
+      if (projectsRequestIdRef.current === requestId && (hasProjects || !skipSynchronization)) {
         setIsLoadingProjects(false);
       }
     }
+
+    return hasProjects;
   }, []);
 
   const refreshProjectsSilently = useCallback(async () => {
@@ -684,8 +700,29 @@ export function useProjectsState({
     }
 
     mountFetchStartedRef.current = true;
-    void fetchProjects();
-  }, [fetchProjects]);
+
+    // The server keeps its index current with a file watcher, so the sidebar can
+    // paint from it at once. The full scan still runs, but nobody waits for it.
+    const loadInitialProjects = async () => {
+      const hasProjects = await fetchProjects({ skipSynchronization: true });
+      if (!hasProjects) {
+        await fetchProjects();
+        return;
+      }
+      startupScanTimerRef.current = setTimeout(() => {
+        startupScanTimerRef.current = null;
+        void refreshProjectsSilently();
+      }, STARTUP_SCAN_DELAY_MS);
+    };
+
+    void loadInitialProjects();
+  }, [fetchProjects, refreshProjectsSilently]);
+
+  useEffect(() => () => {
+    if (startupScanTimerRef.current) {
+      clearTimeout(startupScanTimerRef.current);
+    }
+  }, []);
 
   useEffect(() => {
     if (!selectedProject?.projectId) {

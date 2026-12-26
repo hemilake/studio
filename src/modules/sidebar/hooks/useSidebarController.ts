@@ -381,9 +381,15 @@ export function useSidebarController({
     void migrateLegacyStars();
   }, [onRefresh]);
 
+  // The archive is never fetched at startup: it holds every session ever hidden
+  // and can weigh megabytes. The one exception is a workspace with nothing
+  // active, where the archive count decides whether the header shows its tabs.
+  const hasNoActiveProjects = !isLoading && projects.length === 0;
   useEffect(() => {
-    void fetchArchivedSessions();
-  }, [fetchArchivedSessions]);
+    if (hasNoActiveProjects) {
+      void fetchArchivedSessions();
+    }
+  }, [fetchArchivedSessions, hasNoActiveProjects]);
 
   useEffect(() => {
     if (searchMode !== 'conversations' || debouncedSearchQuery.length >= 2) {
@@ -903,7 +909,9 @@ export function useSidebarController({
           }
           return remaining;
         });
-        await fetchArchivedSessions();
+        if (searchMode === 'archived') {
+          await fetchArchivedSessions();
+        }
       } else {
         const errorText = await response.text();
         console.error('[Sidebar] Failed to delete session:', {
@@ -916,7 +924,7 @@ export function useSidebarController({
       console.error('[Sidebar] Error deleting session:', error);
       alert(t('messages.deleteSessionError'));
     }
-  }, [fetchArchivedSessions, onSessionDelete, pendingDeletion, t]);
+  }, [fetchArchivedSessions, onSessionDelete, pendingDeletion, searchMode, t]);
 
   const requestProjectDelete = useCallback(
     (project: Project) => {
@@ -1049,7 +1057,7 @@ export function useSidebarController({
     try {
       await Promise.all([
         Promise.resolve(onRefresh()),
-        fetchArchivedSessions(),
+        searchMode === 'archived' ? fetchArchivedSessions() : Promise.resolve(),
         searchMode === 'conversations'
           ? fetchRecentConversationsPage(0, false)
           : Promise.resolve(),
