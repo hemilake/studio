@@ -11,6 +11,15 @@ One entry per customization, newest first. Keep the file list accurate: it is th
 - **Files:** `server/modules/websocket/services/{chat-run-registry,chat-websocket}.service.ts`, `server/modules/providers/list/claude/claude-runtime.provider.js`, `server/modules/websocket/tests/{chat-edit-send,chat-run-registry}.test.ts`.
 - **Verified:** unit tests for both sides, and end to end on an isolated Studio: first message edited, answer in the same chat, no loose session.
 
+## An API for the iPhone app
+
+- **Since:** 2026-12-26.
+- **Branch:** `feat/mobile-app`. Fork-only.
+- **Why:** the owner wants to follow their chats from an iPhone with a native app, sign a lost phone out, and hear when a reply is ready. The browser's API assumes a browser: it sends whole transcripts (single tool results of 60 KB), needs an open socket to send, and has one kind of session.
+- **What:** a `mobile` module under `/api/mobile`: pairing with a one-time code, a token per device that can be revoked, light chats and transcripts limited to the Chat workspace, sending over REST with retries that never send twice, permission answers, search and Apple push notifications. Settings gains an iPhone tab with the QR and the paired devices. See `docs/fork/mobile.md`.
+- **Files:** `server/modules/mobile/`, `server/modules/database/repositories/mobile-devices.db.ts`, `src/modules/settings/{qrCode.ts,tabs/MobileSettingsTab.tsx,tests/mobileSettingsTab.test.tsx}`, `docs/fork/mobile.md`. Patches: `server/index.ts` (mount, start, stop), `server/modules/auth/auth.middleware.ts` (device tokens), `server/modules/database/{index.ts,schema.ts,migrations.ts,repositories/sessions.db.ts}` (table, `getConversationsPage`), `server/modules/websocket/{index.ts,services/chat-run-registry.service.ts}` (`observe`), `server/modules/websocket/services/{device-sockets,websocket-server}.service.ts` (a phone signed out loses its sockets), `server/modules/providers/{index.ts,services/session-conversations-search.service.ts}` (`projectPath`), `server/modules/scheduled-messages/index.ts` (export), `src/modules/settings/{Settings.tsx,SettingsSidebar.tsx,hooks/useSettingsController.ts}`, `src/shared/{api,types}.ts`, `src/modules/i18n/locales/{en,es}/settings.json`.
+- **Verified:** module tests and one over the real router and database. End to end on an isolated Studio: pairing, a new chat, a Bash turn, a permission and a question answered over REST, with live and stored message ids matching. The QR encoder was decoded with an independent reader for every length from 1 to 213 bytes. Not verified: delivery through Apple, which needs a key.
+
 ## Private chats: a button that keeps a chat out of Hemilake
 
 - **Since:** 2026-12-22.

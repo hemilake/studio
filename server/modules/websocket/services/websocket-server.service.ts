@@ -4,6 +4,7 @@ import { WebSocket, WebSocketServer, type VerifyClientCallbackSync } from 'ws';
 
 import { wrapServerWebSocketWithE2E } from '@/modules/e2e/index.js';
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
+import { trackDeviceSocket } from '@/modules/websocket/services/device-sockets.service.js';
 import { verifyWebSocketClient } from '@/modules/websocket/services/websocket-auth.service.js';
 import { handlePluginWsProxy } from '@/modules/websocket/services/plugin-websocket-proxy.service.js';
 import { handleShellConnection } from '@/modules/websocket/services/shell-websocket.service.js';
@@ -96,6 +97,7 @@ export function createWebSocketServer(
     attachWebSocketHeartbeat(ws);
 
     const incomingRequest = request as AuthenticatedWebSocketRequest;
+    trackDeviceSocket(ws, incomingRequest.user?.deviceId);
     if (incomingRequest.e2eSession) {
       wrapServerWebSocketWithE2E(ws, incomingRequest.e2eSession);
     }

@@ -544,6 +544,14 @@ export const api = {
     installAntigravityPlugin: (zip: string) => post('/api/hemilake-setup/antigravity-plugin', { zip }),
   },
 
+  // Fork (mobile app): phones paired with this Studio.
+  mobile: {
+    startPairing: () => post('/api/mobile/pairings'),
+    pairingStatus: (id: string) => get(`/api/mobile/pairings/${encodeURIComponent(id)}`),
+    devices: () => get('/api/mobile/devices'),
+    revokeDevice: (id: string) => del(`/api/mobile/devices/${encodeURIComponent(id)}`),
+  },
+
   // Server-side settings: API keys, stored credentials, notifications, web push
   settings: {
     apiKeys: () => get('/api/settings/api-keys'),

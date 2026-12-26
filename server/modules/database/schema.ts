@@ -262,6 +262,24 @@ CREATE TABLE IF NOT EXISTS superseded_provider_sessions (
  * view should open. Revoked shares retain their row with `revoked_at` set so
  * the token can never be re-used.
  */
+export const MOBILE_DEVICES_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS mobile_devices (
+    id TEXT PRIMARY KEY NOT NULL,
+    user_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    model TEXT,
+    app_version TEXT,
+    push_token TEXT,
+    push_environment TEXT,
+    push_previews INTEGER NOT NULL DEFAULT 1,
+    push_all_chats INTEGER NOT NULL DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    last_seen_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    revoked_at DATETIME,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+`;
+
 export const SESSION_SHARES_TABLE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS session_shares (
     id TEXT PRIMARY KEY,
@@ -359,6 +377,8 @@ ${SESSION_DRAFTS_TABLE_SCHEMA_SQL}
 ${SUPERSEDED_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL}
 
 ${SESSION_SHARES_TABLE_SCHEMA_SQL}
+
+${MOBILE_DEVICES_TABLE_SCHEMA_SQL}
 
 ${CODEX_SESSION_ACCOUNTS_TABLE_SCHEMA_SQL}
 CREATE INDEX IF NOT EXISTS idx_session_shares_token ON session_shares(token);

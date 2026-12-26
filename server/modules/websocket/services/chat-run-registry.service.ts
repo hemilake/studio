@@ -61,6 +61,35 @@ const MAX_BUFFERED_EVENTS_PER_RUN = 5000;
  */
 const runs = new Map<string, ChatRun>();
 
+/** What an observer learns about the run an event belongs to. */
+export type ChatRunSnapshot = Pick<ChatRun, 'appSessionId' | 'provider' | 'startedAt'> & {
+  userId: string | number | null;
+  /** Every buffered event of the run so far, this one included. Read-only. */
+  events: readonly NormalizedMessage[];
+};
+
+type ChatRunObserver = (run: ChatRunSnapshot, event: NormalizedMessage) => void;
+
+/** Fork (mobile app): called for every recorded event of every run. */
+const observers = new Set<ChatRunObserver>();
+
+function notifyObservers(run: ChatRun, event: NormalizedMessage): void {
+  for (const observer of observers) {
+    // An observer that throws must never break the stream it watches.
+    try {
+      observer({
+        appSessionId: run.appSessionId,
+        provider: run.provider,
+        startedAt: run.startedAt,
+        userId: run.writer?.userId ?? null,
+        events: run.events,
+      }, event);
+    } catch (error) {
+      console.error('[ChatRunRegistry] Run observer failed', error);
+    }
+  }
+}
+
 function evictRunLater(appSessionId: string): void {
   const timer = setTimeout(() => {
     const run = runs.get(appSessionId);
@@ -114,6 +143,7 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
     run.events.splice(0, run.events.length - MAX_BUFFERED_EVENTS_PER_RUN);
   }
 
+  notifyObservers(run, outbound);
   return outbound;
 }
 
@@ -314,6 +344,12 @@ export const chatRunRegistry = {
     }
 
     run.writer.sendComplete(opts);
+  },
+
+  /** Fork (mobile app): watches every run without being a client of any. Returns its own undo. */
+  observe(observer: ChatRunObserver): () => void {
+    observers.add(observer);
+    return () => observers.delete(observer);
   },
 
   /**

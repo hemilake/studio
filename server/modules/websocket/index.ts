@@ -1,6 +1,10 @@
 export { WS_OPEN_STATE, connectedClients } from './services/websocket-state.service.js';
 export { createWebSocketServer } from './services/websocket-server.service.js';
+// closeDeviceSockets: used by the mobile module when a phone is signed out.
+export { closeDeviceSockets } from './services/device-sockets.service.js';
 export { chatRunRegistry } from './services/chat-run-registry.service.js';
+// ChatRunSnapshot: used by the mobile module, which notifies phones from the runs' events.
+export type { ChatRunSnapshot } from './services/chat-run-registry.service.js';
 // Consumed by the providers module's sessions watcher, which announces the
 // sessions it (re)indexed from disk through the same builder the chat gateway
 // uses, so both paths put the identical delta on the wire.

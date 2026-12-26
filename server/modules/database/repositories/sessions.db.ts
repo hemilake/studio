@@ -683,6 +683,40 @@ export const sessionsDb = {
     return normalizeSessionRows(rows);
   },
 
+  /**
+   * Fork (mobile app): one page of a workspace's conversations. `external`
+   * sessions (a `claude -p` run indexed from disk) stay out, as in Recent.
+   */
+  getConversationsPage(
+    projectPath: string,
+    filter: 'active' | 'private' | 'archived',
+    limit: number,
+    offset: number,
+  ): RecentSessionsPage {
+    const db = getConnection();
+    const where = `
+      project_path = ?
+      AND isArchived = ${filter === 'archived' ? 1 : 0}
+      ${filter === 'archived' ? '' : `AND is_private = ${filter === 'private' ? 1 : 0}`}
+      AND (${RECENT_ORIGIN_CLAUSES.app})
+    `;
+    const normalizedProjectPath = normalizeProjectPath(projectPath);
+    const rows = db
+      .prepare(
+        `SELECT ${SESSION_ROW_COLUMNS}
+         FROM sessions
+         WHERE ${where}
+         ORDER BY julianday(COALESCE(updated_at, created_at)) DESC, session_id DESC
+         LIMIT ? OFFSET ?`
+      )
+      .all(normalizedProjectPath, limit, offset) as SessionRow[];
+    const countRow = db
+      .prepare(`SELECT COUNT(*) AS count FROM sessions WHERE ${where}`)
+      .get(normalizedProjectPath) as { count: number } | undefined;
+
+    return { sessions: normalizeSessionRows(rows), total: Number(countRow?.count ?? 0) };
+  },
+
   countSessionsByProjectPath(projectPath: string): number {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPath(projectPath);
