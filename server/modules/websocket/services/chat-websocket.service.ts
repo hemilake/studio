@@ -430,6 +430,7 @@ async function handleChatEditSend(
       ? {}
       : { resumeAnchorId: resumeThroughId ?? undefined, resumeFromScratch: resumeThroughId === null },
     async (run) => {
+      run.startsOver = !rewinds && resumeThroughId === null;
       // Emitted through the run's writer so it is sequenced and replayed like
       // any other event — a second tab watching this session has to truncate
       // too.

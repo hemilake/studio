@@ -2,6 +2,15 @@
 
 One entry per customization, newest first. Keep the file list accurate: it is the conflict checklist for upstream merges.
 
+## Editing the first message of a Claude chat keeps the answer in the chat
+
+- **Since:** 2026-12-26.
+- **Branch:** `feat/mobile-app`. Fork-only. An older bug, also in the browser.
+- **Why:** editing the first message starts a Claude session with nothing to resume. The server took its new session id for that of another chat, so the answer went to a loose session in the list and the edited chat stayed without one.
+- **What:** a run that starts over says so (`startsOver`), and the chat takes the id of the session it gets.
+- **Files:** `server/modules/websocket/services/{chat-run-registry,chat-websocket}.service.ts`, `server/modules/providers/list/claude/claude-runtime.provider.js`, `server/modules/websocket/tests/{chat-edit-send,chat-run-registry}.test.ts`.
+- **Verified:** unit tests for both sides, and end to end on an isolated Studio: first message edited, answer in the same chat, no loose session.
+
 ## Private chats: a button that keeps a chat out of Hemilake
 
 - **Since:** 2026-12-22.

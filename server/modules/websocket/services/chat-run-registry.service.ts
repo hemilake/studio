@@ -27,6 +27,8 @@ type ChatRun = {
   appSessionId: string;
   provider: LLMProvider;
   providerSessionId: string | null;
+  /** Fork: the first prompt was edited, so the provider answers in a session of its own that replaces the old one. */
+  startsOver: boolean;
   status: ChatRunStatus;
   lastSeq: number;
   events: NormalizedMessage[];
@@ -129,9 +131,21 @@ function recordProviderSessionId(run: ChatRun, providerSessionId: string): void 
     return;
   }
 
+  const abandoned = run.startsOver ? run.providerSessionId : null;
   run.providerSessionId = providerSessionId;
+  run.startsOver = false;
 
   try {
+    if (abandoned) {
+      // Only now that the new conversation exists: a turn that fails before it does keeps the old one on screen.
+      sessionsDb.markProviderSessionSuperseded({
+        providerSessionId: abandoned,
+        provider: run.provider,
+        sessionId: run.appSessionId,
+        jsonlPath: sessionsDb.getSessionById(run.appSessionId)?.jsonl_path ?? null,
+      });
+      sessionsDb.detachProviderSession(run.appSessionId);
+    }
     sessionsDb.assignProviderSessionId(run.appSessionId, providerSessionId);
     void broadcastSessionUpserted(run.appSessionId).catch((error) => {
       const message = error instanceof Error ? error.message : String(error);
@@ -186,6 +200,7 @@ export const chatRunRegistry = {
       appSessionId: input.appSessionId,
       provider: input.provider,
       providerSessionId: input.providerSessionId,
+      startsOver: false,
       status: 'running',
       lastSeq: 0,
       events: [],

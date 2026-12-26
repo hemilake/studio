@@ -163,6 +163,7 @@ test('editing the first prompt starts the conversation over', async () => {
     assert.equal(runs.length, 1);
     assert.equal(runs[0].options.resumeAnchorId, undefined);
     assert.equal(runs[0].options.resumeFromScratch, true);
+    assert.equal(chatRunRegistry.getRun(SESSION_ID)?.startsOver, true);
   });
 });
 
