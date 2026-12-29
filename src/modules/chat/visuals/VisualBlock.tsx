@@ -83,7 +83,7 @@ const writeHeight = (code: string, height: number): void => {
 };
 
 // Tags that mean something to Studio or to Claude Code when they arrive in a user message.
-const RESERVED_TAGS = /<\/?(adversarial_review|system-reminder|files_input|command-name|command-message)[^>]*>/gi;
+const RESERVED_TAGS = /<\/?(adversarial_review|spoken_answer|system-reminder|files_input|command-name|command-message)[^>]*>/gi;
 
 const slugify = (value: string): string =>
   value.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'visual';

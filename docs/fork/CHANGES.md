@@ -500,3 +500,18 @@ One entry per customization, newest first. Keep the file list accurate: it is th
   - `src/modules/project-workspace/tests/projectsInitialFetch.test.tsx`
   - `src/modules/sidebar/hooks/useSidebarController.ts`
 - **Verified:** vitest, typecheck, lint.
+
+## Short answers for a turn that is read aloud
+
+- **Since:** 2026-12-29.
+- **Branch:** `feat/mobile-app`.
+- **Why:** the iPhone app talks with a chat in the car (CarPlay). An answer with tables, code and links cannot be listened to.
+- **What:** `options.spoken` adds a `<spoken_answer>` block to that message, for Claude only. The history, shares and the browser never show it. See `docs/fork/mobile.md`.
+- **Files:**
+  - `server/shared/spoken-answer.ts` (new)
+  - `server/modules/mobile/mobile-chats.service.ts`
+  - `server/modules/websocket/services/chat-websocket.service.ts`
+  - `server/modules/providers/list/claude/claude-sessions.provider.ts`
+  - `server/modules/share/share.filter.ts`
+  - `src/modules/chat/visuals/VisualBlock.tsx`
+- **Verified:** server tests, typecheck, lint, and a whole turn from the app in the simulator against a test Studio.

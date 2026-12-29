@@ -15,6 +15,7 @@ import type {
 } from '@/shared/types.js';
 import { parseFilesInputTag } from '@/shared/image-attachments.js';
 import { parseAdversarialReviewTag } from '@/shared/adversarial-review.js';
+import { stripSpokenAnswerTag } from '@/shared/spoken-answer.js';
 import { prepareTranscriptMessages } from '@/shared/message-unification.js';
 import {
   createNormalizedMessage,
@@ -820,7 +821,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
             const text = part.text || '';
             const parsedFiles = parseFilesInputTag(text);
             // Fork: the dispatcher appends this block before the files tag.
-            const parsedReview = parseAdversarialReviewTag(parsedFiles.text);
+            const parsedReview = parseAdversarialReviewTag(stripSpokenAnswerTag(parsedFiles.text));
             if (
               (parsedReview.text || parsedFiles.attachments.length > 0)
               && !isInternalContent(parsedReview.text)
@@ -956,7 +957,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
         }
 
         const parsedFiles = parseFilesInputTag(text);
-        const parsedReview = parseAdversarialReviewTag(parsedFiles.text);
+        const parsedReview = parseAdversarialReviewTag(stripSpokenAnswerTag(parsedFiles.text));
         if (
           (parsedReview.text || parsedFiles.attachments.length > 0)
           && !isInternalContent(parsedReview.text)

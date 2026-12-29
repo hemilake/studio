@@ -127,6 +127,14 @@ test('a new chat starts with the workspace defaults and the user\'s permissions'
   });
 });
 
+test('a turn is spoken only when the app says so', async () => {
+  const { service, turns } = createHarness();
+  await service.createChat(1, { content: 'What is on today?', options: { spoken: true } });
+  assert.equal(turns[0].options.spoken, true);
+  await service.createChat(1, { content: 'What is on today?', options: { spoken: 'yes' } });
+  assert.equal('spoken' in turns[1].options, false);
+});
+
 test('the options of an edit are those the chat runs with', async () => {
   const { service, sessions } = createHarness();
   sessions.set('chat-1', row({ session_id: 'chat-1', model: 'opus', effort: 'high' }));

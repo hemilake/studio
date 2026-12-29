@@ -41,6 +41,10 @@ A turn a phone queues starts as soon as the run ahead of it ends, and a message 
 
 Editing the first message of a Claude chat starts a new transcript. The chat moves to it when it exists (`startsOver` in the run registry); before this, the answer went to a separate chat, in the browser too.
 
+## Spoken turns
+
+`options.spoken: true` on `POST /chats` and `POST /chats/:id/messages` says the answer will be read aloud, as it is in the car. Studio adds a `<spoken_answer>` block to that one message, asking for a short answer without tables, code or links. The block goes in the message and not in the system prompt, so the prompt cache survives, and the history, the shared page and the chat title leave it out. Only Claude gets it; other providers answer as usual.
+
 ## Notifications
 
 Studio talks to Apple directly, with no relay. It needs an APNs key (developer.apple.com › Certificates, Identifiers & Profiles › Keys) and these variables:

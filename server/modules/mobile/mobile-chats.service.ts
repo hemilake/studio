@@ -206,6 +206,7 @@ export function createMobileChatsService(dependencies: MobileChatsDependencies) 
       sessionSummary: session.custom_name ?? undefined,
       ...(adversaries.length > 0 ? { adversaries } : {}),
       ...(isDefaultProvider && options.directMode === true ? { directMode: true } : {}),
+      ...(options.spoken === true ? { spoken: true } : {}),
     };
   };
 

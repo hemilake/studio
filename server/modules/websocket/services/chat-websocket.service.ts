@@ -27,6 +27,7 @@ import type {
 } from '@/shared/types.js';
 import { parseIncomingJsonObject } from '@/shared/utils.js';
 import { adversaryClis, appendAdversarialReviewTag, type AdversaryAccounts } from '@/shared/adversarial-review.js';
+import { appendSpokenAnswerTag } from '@/shared/spoken-answer.js';
 
 /**
  * Trust boundary for client-supplied image attachments: chat.send options come
@@ -287,7 +288,7 @@ async function dispatchRun(
   // Fork: adversarial mode asks Claude to consult the other agents' CLIs. Only
   // Claude orchestrates; its history adapter strips the block again. Never in a
   // private chat: those CLIs run with their own Hemilake hooks.
-  const command = provider === 'claude' && !isPrivate
+  const reviewed = provider === 'claude' && !isPrivate
     ? appendAdversarialReviewTag(
       typedCommand,
       clientOptions.adversaries,
@@ -295,6 +296,8 @@ async function dispatchRun(
       await resolveAdversaryAccounts(clientOptions.adversaries),
     )
     : typedCommand;
+  // Fork (CarPlay): Claude's history adapter is the one that strips the block.
+  const command = provider === 'claude' ? appendSpokenAnswerTag(reviewed, clientOptions.spoken) : reviewed;
 
   // Record what this turn runs with so reopening the session later restores the
   // same model and reasoning effort, and so the resume path has a
