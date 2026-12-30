@@ -311,3 +311,27 @@ test('startRun rejects a second concurrent run for the same session', async () =
     assert.ok(third);
   });
 });
+
+test('a conversation that starts over moves to its new transcript only once there is one', async () => {
+  await withIsolatedDatabase(() => {
+    const now = new Date().toISOString();
+    sessionsDb.createSession('old-native', 'claude', '/workspace/demo', 'Edited', now, now, '/tmp/old-native.jsonl');
+    const run = chatRunRegistry.startRun({
+      appSessionId: 'old-native', provider: 'claude', providerSessionId: 'old-native', connection: null, userId: 1,
+    });
+    assert.ok(run);
+    run.startsOver = true;
+    assert.equal(sessionsDb.getSessionById('old-native')?.jsonl_path, '/tmp/old-native.jsonl');
+
+    // The watcher found the new transcript first and gave it a row of its own.
+    sessionsDb.createSession('new-native', 'claude', '/workspace/demo', 'Blue', now, now, '/tmp/new-native.jsonl');
+    run.writer.setSessionId('new-native');
+
+    const session = sessionsDb.getSessionById('old-native');
+    assert.equal(session?.provider_session_id, 'new-native');
+    assert.equal(session?.jsonl_path, '/tmp/new-native.jsonl');
+    assert.equal(session?.custom_name, 'Edited');
+    assert.equal(sessionsDb.getSessionById('new-native')?.session_id ?? 'old-native', 'old-native');
+    assert.equal(sessionsDb.isProviderSessionSuperseded('old-native', 'claude'), true);
+  });
+});

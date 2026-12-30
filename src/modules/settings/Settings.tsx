@@ -11,6 +11,7 @@ import CredentialsSettingsTab from '@/modules/settings/tabs/api-settings/Credent
 import VoiceSettingsTab from '@/modules/settings/tabs/VoiceSettingsTab';
 import GitSettingsTab from '@/modules/settings/tabs/git-settings/GitSettingsTab';
 import BrowserUseSettingsTab from '@/modules/settings/tabs/browser-use-settings/BrowserUseSettingsTab';
+import MobileSettingsTab from '@/modules/settings/tabs/MobileSettingsTab';
 import NotificationsSettingsTab from '@/modules/settings/tabs/NotificationsSettingsTab';
 import TasksSettingsTab from '@/modules/settings/tabs/tasks-settings/TasksSettingsTab';
 import { PluginSettingsTab } from '@/modules/plugins';
@@ -265,6 +266,8 @@ function Settings({ isOpen, onClose, projects = [], initialTab = 'agents' }: Set
               {activeTab === 'api' && <CredentialsSettingsTab />}
 
               {activeTab === 'voice' && <VoiceSettingsTab />}
+
+              {activeTab === 'mobile' && <MobileSettingsTab />}
 
               {activeTab === 'plugins' && <PluginSettingsTab />}
 

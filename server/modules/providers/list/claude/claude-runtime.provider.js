@@ -809,8 +809,9 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
   // provider-native id recorded on the session row.
   const providerSessionId = context.resolveProviderSessionId(sessionId);
   // Provider-native id as the SDK reports it (starts as the resume id, or is
-  // captured from the stream for brand-new sessions).
-  let capturedSessionId = providerSessionId;
+  // captured from the stream for brand-new sessions). An edit of the very first
+  // prompt is a brand-new session too: kept, the old id would hide the new one.
+  let capturedSessionId = options.resumeFromScratch ? null : providerSessionId;
   let sessionCreatedSent = false;
   // Process-map key: the app session id when the caller supplied one, else
   // the provider-native id once captured (legacy/direct API callers).

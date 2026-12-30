@@ -27,6 +27,8 @@ type ChatRun = {
   appSessionId: string;
   provider: LLMProvider;
   providerSessionId: string | null;
+  /** Fork: the first prompt was edited, so the provider answers in a session of its own that replaces the old one. */
+  startsOver: boolean;
   status: ChatRunStatus;
   lastSeq: number;
   events: NormalizedMessage[];
@@ -58,6 +60,35 @@ const MAX_BUFFERED_EVENTS_PER_RUN = 5000;
  * path all consult it instead of asking each provider runtime individually.
  */
 const runs = new Map<string, ChatRun>();
+
+/** What an observer learns about the run an event belongs to. */
+export type ChatRunSnapshot = Pick<ChatRun, 'appSessionId' | 'provider' | 'startedAt'> & {
+  userId: string | number | null;
+  /** Every buffered event of the run so far, this one included. Read-only. */
+  events: readonly NormalizedMessage[];
+};
+
+type ChatRunObserver = (run: ChatRunSnapshot, event: NormalizedMessage) => void;
+
+/** Fork (mobile app): called for every recorded event of every run. */
+const observers = new Set<ChatRunObserver>();
+
+function notifyObservers(run: ChatRun, event: NormalizedMessage): void {
+  for (const observer of observers) {
+    // An observer that throws must never break the stream it watches.
+    try {
+      observer({
+        appSessionId: run.appSessionId,
+        provider: run.provider,
+        startedAt: run.startedAt,
+        userId: run.writer?.userId ?? null,
+        events: run.events,
+      }, event);
+    } catch (error) {
+      console.error('[ChatRunRegistry] Run observer failed', error);
+    }
+  }
+}
 
 function evictRunLater(appSessionId: string): void {
   const timer = setTimeout(() => {
@@ -112,6 +143,7 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
     run.events.splice(0, run.events.length - MAX_BUFFERED_EVENTS_PER_RUN);
   }
 
+  notifyObservers(run, outbound);
   return outbound;
 }
 
@@ -129,9 +161,21 @@ function recordProviderSessionId(run: ChatRun, providerSessionId: string): void 
     return;
   }
 
+  const abandoned = run.startsOver ? run.providerSessionId : null;
   run.providerSessionId = providerSessionId;
+  run.startsOver = false;
 
   try {
+    if (abandoned) {
+      // Only now that the new conversation exists: a turn that fails before it does keeps the old one on screen.
+      sessionsDb.markProviderSessionSuperseded({
+        providerSessionId: abandoned,
+        provider: run.provider,
+        sessionId: run.appSessionId,
+        jsonlPath: sessionsDb.getSessionById(run.appSessionId)?.jsonl_path ?? null,
+      });
+      sessionsDb.detachProviderSession(run.appSessionId);
+    }
     sessionsDb.assignProviderSessionId(run.appSessionId, providerSessionId);
     void broadcastSessionUpserted(run.appSessionId).catch((error) => {
       const message = error instanceof Error ? error.message : String(error);
@@ -186,6 +230,7 @@ export const chatRunRegistry = {
       appSessionId: input.appSessionId,
       provider: input.provider,
       providerSessionId: input.providerSessionId,
+      startsOver: false,
       status: 'running',
       lastSeq: 0,
       events: [],
@@ -299,6 +344,12 @@ export const chatRunRegistry = {
     }
 
     run.writer.sendComplete(opts);
+  },
+
+  /** Fork (mobile app): watches every run without being a client of any. Returns its own undo. */
+  observe(observer: ChatRunObserver): () => void {
+    observers.add(observer);
+    return () => observers.delete(observer);
   },
 
   /**

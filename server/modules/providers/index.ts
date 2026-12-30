@@ -20,3 +20,6 @@ export { closeSessionsWatcher } from './services/sessions-watcher.service.js';
 // Codex CLIs on the accounts set up here.
 export { antigravityAccountsService } from './list/antigravity/accounts/antigravity-accounts.service.js';
 export { codexAccountsService } from './list/codex/accounts/codex-accounts.service.js';
+
+// Fork: the mobile module searches the chats of one workspace.
+export { sessionConversationsSearchService } from './services/session-conversations-search.service.js';

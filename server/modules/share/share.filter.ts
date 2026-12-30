@@ -1,4 +1,5 @@
 import { parseAdversarialReviewTag } from '@/shared/adversarial-review.js';
+import { stripSpokenAnswerTag } from '@/shared/spoken-answer.js';
 import { parseFilesInputTag, parseImagesInputTag } from '@/shared/image-attachments.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 
@@ -108,7 +109,7 @@ function formatUserPromptText(message: NormalizedMessage): string | null {
 
   const parsedImages = parseImagesInputTag(withoutReminders);
   const parsedFiles = parseFilesInputTag(parsedImages.text);
-  const parsedReview = parseAdversarialReviewTag(parsedFiles.text);
+  const parsedReview = parseAdversarialReviewTag(stripSpokenAnswerTag(parsedFiles.text));
 
   const cleanedText = sanitizeCommonText(parsedReview.text);
   if (startsWithSyntheticPrefix(cleanedText) || SLASH_COMMAND_TAG_REGEX.test(cleanedText)) {

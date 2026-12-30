@@ -58,6 +58,7 @@ import {
 } from './modules/scheduled-messages/index.js';
 import browserUseRoutes from './modules/browser-use/browser-use.routes.js';
 import { assetsRoutes } from './modules/assets/index.js';
+import { closeMobile, initializeMobile, mobileRoutes } from './modules/mobile/index.js';
 import { fileTreeRoutes } from './modules/file-tree/index.js';
 import { worktreesRoutes } from './modules/worktrees/index.js';
 import { createHemilakeSetupRouter } from './modules/hemilake-setup/index.js';
@@ -172,6 +173,9 @@ app.use('/api/auth', authRoutes);
 
 // Fork (embed mode): the framing console's origins and its sign-in exchange (public)
 app.use('/api/embed', embedRoutes);
+
+// Fork (mobile app): pairing is public behind a one-time code; the module protects the rest.
+app.use('/api/mobile', mobileRoutes);
 
 // File Tree API Routes (protected)
 app.use('/api/file-tree', authenticateToken, fileTreeRoutes);
@@ -411,6 +415,7 @@ async function startServer() {
             // then keeps polling.
             initializeScheduledMessageDispatcher(providerRuntimeService);
             initializeCloudShareSync();
+            initializeMobile();
 
             // Start server-side plugin processes for enabled plugins
             startEnabledPluginServers().catch(err => {
@@ -423,6 +428,7 @@ async function startServer() {
         // Clean up plugin processes on shutdown
         const shutdownRuntimeServices = async () => {
             closeCloudShareSync();
+            closeMobile();
             try {
                 await browserUseService.stopAllSessions();
             } catch (err) {

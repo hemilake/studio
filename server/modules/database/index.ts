@@ -31,3 +31,6 @@ export type { ScheduledMessageRow, ScheduledMessageStatus } from './repositories
 // sessionSharesDb: used by the Share module to persist and look up public session share links.
 export { sessionSharesDb } from './repositories/session-shares.db.js';
 export type { SessionShareRow } from './repositories/session-shares.db.js';
+// mobileDevicesDb: used by Mobile to pair and notify phones, and by Auth to refuse the token of a revoked one.
+export { mobileDevicesDb } from './repositories/mobile-devices.db.js';
+export type { MobileDeviceRow } from './repositories/mobile-devices.db.js';

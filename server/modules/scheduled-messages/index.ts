@@ -5,4 +5,6 @@ export { default as scheduledMessagesRoutes } from './scheduled-messages.routes.
 export {
   initializeScheduledMessageDispatcher,
   closeScheduledMessageDispatcher,
+  // Fork: the mobile module sends a queued turn as soon as the run it waited for ends.
+  dispatchQueuedMessages,
 } from './services/scheduled-message-dispatcher.service.js';
