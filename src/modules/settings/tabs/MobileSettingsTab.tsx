@@ -52,6 +52,7 @@ export default function MobileSettingsTab() {
   const [hasLoadError, setHasLoadError] = useState(false);
   const [state, setState] = useState<PairingState>({ phase: 'idle' });
   const [isCopied, setIsCopied] = useState(false);
+  const [askedAbout, setAskedAbout] = useState<string | null>(null);
   const waitingFor = state.phase === 'waiting' ? state.pairing : null;
 
   const loadDevices = useCallback(async () => {
@@ -103,9 +104,7 @@ export default function MobileSettingsTab() {
   };
 
   const revoke = async (device: MobileDevice) => {
-    if (!window.confirm(t('mobileSettings.revokeConfirm', { name: device.name }))) {
-      return;
-    }
+    setAskedAbout(null);
     try {
       await readApiJson(await api.mobile.revokeDevice(device.id));
     } finally {
@@ -203,16 +202,28 @@ export default function MobileSettingsTab() {
             <SettingsRow
               key={device.id}
               label={device.name}
-              description={[
+              description={askedAbout === device.id ? t('mobileSettings.revokeConfirm', { name: device.name }) : [
                 t('mobileSettings.lastSeen', {
                   time: formatTime(device.lastSeenAt, { dateStyle: 'medium', timeStyle: 'short' }),
                 }),
                 device.pushEnabled ? t('mobileSettings.notifications') : '',
               ].filter(Boolean).join(' · ')}
             >
-              <Button variant="outline" size="sm" onClick={() => void revoke(device)}>
-                {t('mobileSettings.revoke')}
-              </Button>
+              {/* Asked in the page: a browser shows no confirm() of a frame from another origin, as in the Hemilake console. */}
+              {askedAbout === device.id ? (
+                <div className="flex gap-2">
+                  <Button variant="outline" size="sm" onClick={() => setAskedAbout(null)}>
+                    {t('mobileSettings.revokeCancel')}
+                  </Button>
+                  <Button variant="destructive" size="sm" onClick={() => void revoke(device)}>
+                    {t('mobileSettings.revoke')}
+                  </Button>
+                </div>
+              ) : (
+                <Button variant="outline" size="sm" onClick={() => setAskedAbout(device.id)}>
+                  {t('mobileSettings.revoke')}
+                </Button>
+              )}
             </SettingsRow>
           ))}
         </SettingsCard>

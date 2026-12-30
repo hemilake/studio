@@ -140,6 +140,7 @@
     "notifications": "Con notificaciones",
     "revoke": "Cerrar sesión",
     "revokeConfirm": "¿Cerrar la sesión de {{name}}? Necesitará otro código para volver a conectarse.",
+    "revokeCancel": "Cancelar",
     "loadError": "No se han podido cargar los dispositivos."
   },
   "notifications": {

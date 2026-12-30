@@ -52,12 +52,14 @@ test('shows a code until the phone gets in, then the phone', async () => {
 test('signing a phone out asks first', async () => {
   vi.spyOn(api.mobile, 'devices').mockImplementation(async () => json({ devices: [device] }));
   const revoke = vi.spyOn(api.mobile, 'revokeDevice').mockImplementation(async () => json({ revoked: true }));
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
 
   render(<MobileSettingsTab />);
   fireEvent.click(await screen.findByText('mobileSettings.revoke'));
+  await screen.findByText('mobileSettings.revokeConfirm My iPhone');
+  fireEvent.click(screen.getByText('mobileSettings.revokeCancel'));
+  expect(screen.queryByText('mobileSettings.revokeConfirm My iPhone')).toBeNull();
+  fireEvent.click(screen.getByText('mobileSettings.revoke'));
   expect(revoke).not.toHaveBeenCalled();
-  confirm.mockReturnValue(true);
   fireEvent.click(screen.getByText('mobileSettings.revoke'));
   await waitFor(() => expect(revoke).toHaveBeenCalledWith('d-1'));
 });

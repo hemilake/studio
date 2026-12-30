@@ -140,6 +140,7 @@
     "notifications": "Notifications on",
     "revoke": "Sign out",
     "revokeConfirm": "Sign out {{name}}? It will need a new code to connect again.",
+    "revokeCancel": "Cancel",
     "loadError": "Could not load the devices."
   },
   "notifications": {

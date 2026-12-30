@@ -12,6 +12,8 @@ Signing a device out (Settings, or the app) marks its row revoked, and `authenti
 
 A phone can also sign in with the user name and password: it logs in, asks for a code with that session and pairs itself, so it ends up with a device token too.
 
+A Studio inside the Hemilake console (`CLOUDCLI_EMBED_ONLY=1`) pairs with the code only, since it refuses passwords. The code comes from a session the console signed in, and carries Studio's own address, not the console's.
+
 Behind Cloudflare Access the app signs in the way `cloudflared access login` does and sends `cf-access-token` with every request. Studio does not take part. The Access application needs its binding cookie off (`enable_binding_cookie`): with it on, Access accepts the session only from the browser that signed in, and turns the app away right after a good sign-in.
 
 ## Routes
