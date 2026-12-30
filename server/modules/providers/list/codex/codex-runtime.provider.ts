@@ -21,12 +21,14 @@ import {
   createCompleteMessage,
   createNormalizedMessage,
 } from '@/shared/index.js';
+import { codexPrivateOverrides } from '@/modules/providers/list/codex/codex-private-mode.js';
 import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
 import {
   codexAccountsService,
   isUsageLimitMessage,
   type CodexTurnAccount,
 } from '@/modules/providers/list/codex/accounts/codex-accounts.service.js';
+import { getCodexHomeDirectory } from '@/shared/utils.js';
 import type { AnyRecord, ProviderRuntimeContext, ProviderRuntimeWriter } from '@/shared/index.js';
 
 type ActiveCodexSession = {
@@ -276,7 +278,8 @@ async function queryCodex(
     effort,
     images,
     files,
-    permissionMode = 'default'
+    permissionMode = 'default',
+    privateMode = false
   } = options;
 
   // Callers pass the stable app session id; the SDK resumes threads with the
@@ -335,13 +338,16 @@ async function queryCodex(
       model: resolvedModel,
       modelReasoningEffort: resolvedEffort,
     };
-    const openThread = () => {
+    const openThread = async () => {
       // A lone default account runs with the server's own environment,
       // exactly as before accounts existed.
       const environment = turnAccount && turnAccount.reason !== 'single'
         ? codexAccountsService.environmentFor(turnAccount.account)
         : undefined;
       codex = new Codex({
+        ...(privateMode
+          ? { configOverrides: await codexPrivateOverrides(environment?.CODEX_HOME ?? getCodexHomeDirectory(), workingDirectory) }
+          : {}),
         ...(codexPathOverride ? { codexPathOverride } : {}),
         ...(environment ? { env: environment } : {}),
       });
@@ -350,7 +356,7 @@ async function queryCodex(
       const resumeId = capturedSessionId || providerSessionId;
       thread = resumeId ? codex.resumeThread(resumeId, threadOptions) : codex.startThread(threadOptions);
     };
-    openThread();
+    await openThread();
 
     const registerSession = (id: string | null) => {
       if (!id) {
@@ -517,7 +523,7 @@ async function queryCodex(
         sessionId: capturedSessionId || sessionId || null,
         provider: 'codex',
       }));
-      openThread();
+      await openThread();
       if (sessionKey()) {
         registerSession(sessionKey());
       }

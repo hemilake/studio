@@ -6,6 +6,7 @@ import { projectsDb, sessionsDb } from '@/modules/database/index.js';
 import type { RecentSessionsOrigin } from '@/modules/database/index.js';
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
 import type {
   FetchHistoryOptions,
@@ -55,6 +56,7 @@ type SessionDetails = {
   updatedAt: string | null;
   lastActivity: string | null;
   isArchived: boolean;
+  isPrivate: boolean;
   project: {
     projectId: string;
     path: string;
@@ -221,7 +223,16 @@ export const sessionsService = {
     provider: LLMProvider,
     projectPath: string,
     initialMessage: string,
+    isPrivate = false,
   ): CreateAppSessionResult {
+    // Refused rather than ignored: the user would believe nothing is recorded.
+    if (isPrivate && !providerCapabilitiesService.getProviderCapabilities(provider).supportsPrivateMode) {
+      throw new AppError(`Private mode is not available for provider "${provider}".`, {
+        code: 'PRIVATE_MODE_NOT_SUPPORTED',
+        statusCode: 409,
+      });
+    }
+
     const normalizedProjectPath = projectPath.trim();
     if (!normalizedProjectPath) {
       throw new AppError('projectPath is required.', {
@@ -232,7 +243,7 @@ export const sessionsService = {
 
     const sessionId = randomUUID();
     const sessionName = buildCloudCliSessionName(initialMessage);
-    sessionsDb.createAppSession(sessionId, provider, normalizedProjectPath, sessionName);
+    sessionsDb.createAppSession(sessionId, provider, normalizedProjectPath, sessionName, isPrivate);
 
     return {
       sessionId,
@@ -265,6 +276,14 @@ export const sessionsService = {
     const fork = providerRegistry.resolveProvider(provider).fork;
     if (!fork) {
       throw new AppError(`Sessions cannot be forked for provider "${provider}".`, {
+        code: 'FORK_NOT_SUPPORTED',
+        statusCode: 409,
+      });
+    }
+
+    // The CLIs write a fork into their main profile, where it would be recorded.
+    if (source.is_private) {
+      throw new AppError('A private chat cannot be forked.', {
         code: 'FORK_NOT_SUPPORTED',
         statusCode: 409,
       });
@@ -526,6 +545,7 @@ export const sessionsService = {
       updatedAt: session.updated_at ?? null,
       lastActivity: session.updated_at ?? session.created_at ?? null,
       isArchived: Boolean(session.isArchived),
+      isPrivate: Boolean(session.is_private),
       project: project && projectPath
         ? {
             projectId: project.project_id,

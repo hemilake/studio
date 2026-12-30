@@ -432,6 +432,12 @@ const addForkedFromSessionIdColumn = (db: Database): void => {
   addColumnToTableIfNotExists(db, 'sessions', columnNames, 'forked_from_session_id', 'TEXT');
 };
 
+/** Fork: adds `is_private`. A session that predates private chats was recorded, so 0 is right. */
+const addSessionPrivateColumn = (db: Database): void => {
+  const columnNames = getTableInfo(db, 'sessions').map((column) => column.name);
+  addColumnToTableIfNotExists(db, 'sessions', columnNames, 'is_private', 'INTEGER NOT NULL DEFAULT 0');
+};
+
 /**
  * Adds the `focus_id` column on `session_shares` for databases created before
  * focus-item selection was introduced.
@@ -610,6 +616,7 @@ export const runMigrations = (db: Database) => {
     addSessionModelColumn(db);
     addSessionEffortColumn(db);
     addForkedFromSessionIdColumn(db);
+    addSessionPrivateColumn(db);
     ensureProjectsForSessionPaths(db);
     db.exec(SCHEDULED_MESSAGES_TABLE_SCHEMA_SQL);
     db.exec(SESSION_SHARES_TABLE_SCHEMA_SQL);

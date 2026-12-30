@@ -4,6 +4,7 @@ import { promises as fsPromises } from 'node:fs';
 
 import chokidar, { type FSWatcher } from 'chokidar';
 
+import { getClaudePrivateConfigDir } from '@/modules/providers/list/claude/claude-private-profile.service.js';
 import { sessionSynchronizerService } from '@/modules/providers/services/session-synchronizer.service.js';
 import { broadcastSessionUpsertedBatch } from '@/modules/websocket/index.js';
 import type { LLMProvider } from '@/shared/types.js';
@@ -15,6 +16,10 @@ const PROVIDER_WATCH_PATHS: Array<{ provider: LLMProvider; rootPath: string }> =
   {
     provider: 'claude',
     rootPath: path.join(getClaudeConfigDirectory(), 'projects'),
+  },
+  {
+    provider: 'claude',
+    rootPath: path.join(getClaudePrivateConfigDir(), 'projects'),
   },
   {
     provider: 'cursor',

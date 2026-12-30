@@ -6,6 +6,7 @@ import { sessionsDb } from '@/modules/database/index.js';
 import {
   antigravityAccountsService,
   codexAccountsService,
+  isClaudePrivateModel,
   providerModelsService,
   sessionsService,
 } from '@/modules/providers/index.js';
@@ -271,9 +272,22 @@ async function dispatchRun(
 
   const clientOptions = (data.options ?? {}) as AnyRecord;
   const typedCommand = typeof data.content === 'string' ? data.content : '';
+  // Fork (private chats): the row decides, never the client. A model that is
+  // always private makes a chat private at its first turn; later the runtime
+  // refuses it, because Hemilake already holds that chat.
+  const startsPrivate = !session.is_private
+    && !session.provider_session_id
+    && provider === 'claude'
+    && isClaudePrivateModel(typeof clientOptions.model === 'string' ? clientOptions.model : null);
+  if (startsPrivate) {
+    sessionsDb.markSessionPrivate(sessionId);
+  }
+  const isPrivate = Boolean(session.is_private) || startsPrivate;
+
   // Fork: adversarial mode asks Claude to consult the other agents' CLIs. Only
-  // Claude orchestrates; its history adapter strips the block again.
-  const command = provider === 'claude'
+  // Claude orchestrates; its history adapter strips the block again. Never in a
+  // private chat: those CLIs run with their own Hemilake hooks.
+  const command = provider === 'claude' && !isPrivate
     ? appendAdversarialReviewTag(
       typedCommand,
       clientOptions.adversaries,
@@ -317,6 +331,7 @@ async function dispatchRun(
     images: uniqueAttachments.filter(isImageAttachmentDescriptor),
     files: uniqueAttachments.filter((descriptor) => !isImageAttachmentDescriptor(descriptor)),
     sessionId,
+    privateMode: isPrivate,
     cwd: clientOptions.cwd ?? session.project_path ?? undefined,
     projectPath: session.project_path ?? clientOptions.projectPath,
   };

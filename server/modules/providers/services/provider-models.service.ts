@@ -1,4 +1,5 @@
 import { providerModelsDb, sessionsDb } from '@/modules/database/index.js';
+import { isClaudePrivateModel } from '@/modules/providers/list/claude/claude-private-profile.service.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import type { IProvider } from '@/shared/interfaces.js';
 import type {
@@ -43,6 +44,7 @@ const toCustomProviderModelOption = (
   label: record.model,
   recordId: record.recordId,
   isCustom: true,
+  ...(record.provider === 'claude' && isClaudePrivateModel(record.modelId) ? { isPrivate: true } : {}),
 });
 
 const mergeProviderModels = (

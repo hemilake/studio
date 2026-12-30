@@ -2,6 +2,14 @@
 
 One entry per customization, newest first. Keep the file list accurate: it is the conflict checklist for upstream merges.
 
+## Private chats: a button that keeps a chat out of Hemilake
+
+- **Since:** 2026-12-22.
+- **Branch:** `main`. Fork-only.
+- **Why:** the owner wants some conversations that Hemilake neither records nor reads later from their transcripts.
+- **What:** a button at the top right of a new chat, with Claude and Codex. See `docs/fork/private-chats.md`.
+- **Files:** `server/modules/providers/list/claude/{claude-private-profile.service.ts,claude-runtime.provider.js,claude-session-synchronizer.provider.ts}`, `server/modules/providers/list/codex/{codex-private-mode.ts,codex-runtime.provider.ts}`, `server/modules/providers/{index.ts,provider.routes.ts}`, `server/modules/providers/services/{provider-capabilities,provider-models,sessions,sessions-watcher}.service.ts`, `server/modules/database/{schema.ts,migrations.ts,repositories/sessions.db.ts}`, `server/modules/websocket/services/{chat-websocket,session-upsert-broadcast}.service.ts`, `server/modules/projects/services/projects-with-sessions-fetch.service.ts`, `src/modules/chat/{PrivateModeButton.tsx,ChatInterface.tsx}`, `src/modules/chat/hooks/{useChatComposerState,useChatProviderState}.ts`, `src/modules/project-workspace/{WorkspaceHeader.tsx,WorkspaceMain.tsx,hooks/useProjectsState.ts}`, `src/shared/{api,types}.ts`, `server/shared/types.ts`, `src/modules/i18n/locales/{en,es}/chat.json`.
+
 ## Standalone installer: updating no longer fails with "Bootstrap failed: 5"
 
 - **Since:** 2026-11-26.

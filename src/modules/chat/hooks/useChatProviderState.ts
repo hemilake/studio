@@ -68,6 +68,7 @@ type ProviderCapabilities = {
   supportsEffort?: boolean;
   supportsMessageEditing?: boolean;
   supportsSessionForking?: boolean;
+  supportsPrivateMode?: boolean;
 };
 
 type ProviderCapabilitiesApiResponse = {
@@ -474,6 +475,7 @@ export function useChatProviderState({ selectedSession, selectedProject }: UseCh
    */
   const supportsMessageEditing = Boolean(providerCapabilities?.[provider]?.supportsMessageEditing);
   const supportsSessionForking = Boolean(providerCapabilities?.[provider]?.supportsSessionForking);
+  const supportsPrivateMode = Boolean(providerCapabilities?.[provider]?.supportsPrivateMode);
 
   const resolvePermissionModeForProvider = useCallback((
     targetProvider: LLMProvider,
@@ -875,5 +877,6 @@ export function useChatProviderState({ selectedSession, selectedProject }: UseCh
     resolvePermissionModeForProvider,
     supportsMessageEditing,
     supportsSessionForking,
+    supportsPrivateMode,
   };
 }

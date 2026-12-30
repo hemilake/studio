@@ -57,6 +57,7 @@ type RegisterOptimisticSessionArgs = {
   provider: LLMProvider;
   project: Project;
   summary?: string | null;
+  isPrivate?: boolean;
 };
 
 /**
@@ -71,6 +72,7 @@ type SessionDetailsApiPayload = {
     summary?: string;
     createdAt?: string | null;
     lastActivity?: string | null;
+    isPrivate?: boolean;
     project?: {
       projectId?: string;
       path?: string;
@@ -587,6 +589,7 @@ export function useProjectsState({
     provider,
     project,
     summary,
+    isPrivate,
   }: RegisterOptimisticSessionArgs) => {
     if (!newSessionId || !project?.projectId) {
       return;
@@ -597,6 +600,7 @@ export function useProjectsState({
       id: newSessionId,
       summary: summary ?? '',
       messageCount: 0,
+      isPrivate: Boolean(isPrivate),
       createdAt: now,
       created_at: now,
       updated_at: now,
@@ -1026,6 +1030,7 @@ export function useProjectsState({
         summary: details.summary ?? '',
         createdAt: details.createdAt ?? undefined,
         lastActivity: details.lastActivity ?? undefined,
+        isPrivate: Boolean(details.isPrivate),
         __provider:
           typeof details.provider === 'string' && details.provider.trim()
             ? (details.provider as LLMProvider)

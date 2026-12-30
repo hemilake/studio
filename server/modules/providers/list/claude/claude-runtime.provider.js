@@ -28,6 +28,11 @@ import {
   CLAUDE_PREDEFINED_MODELS,
   CLAUDE_ULTRACODE_EFFORT
 } from '@/modules/providers/list/claude/claude-models.provider.js';
+import {
+  buildPrivateClaudeEnv,
+  privateServerVariables,
+  resolveClaudePrivateProfile
+} from '@/modules/providers/list/claude/claude-private-profile.service.js';
 import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
 import { STUDIO_VISUALS_PROMPT } from '@/shared/studio-visuals-prompt.js';
 import {
@@ -217,7 +222,7 @@ function matchesToolPermission(entry, toolName, input) {
 }
 
 function mapCliOptionsToSDK(options = {}) {
-  const { providerSessionId, cwd, toolsSettings, permissionMode, effort, resumeAnchorId, resumeFromScratch } = options;
+  const { providerSessionId, cwd, toolsSettings, permissionMode, effort, resumeAnchorId, resumeFromScratch, privateProfile } = options;
 
   const sdkOptions = {};
 
@@ -287,7 +292,20 @@ function mapCliOptionsToSDK(options = {}) {
     append: STUDIO_VISUALS_PROMPT,
   };
 
-  sdkOptions.settingSources = ['project', 'user', 'local'];
+  // Fork (private chats): only the private profile's own settings. Project ones
+  // can enable the Hemilake plugin again, and with the home as working
+  // directory they are the owner's ~/.claude/settings.json.
+  sdkOptions.settingSources = privateProfile ? ['user'] : ['project', 'user', 'local'];
+  if (privateProfile) {
+    sdkOptions.env = buildPrivateClaudeEnv(sdkOptions.env, privateProfile, sdkOptions.model);
+    if (privateProfile.baseUrl) {
+      // Settings variables win over the process's, so the server is named in both.
+      sdkOptions.settings = {
+        ...(sdkOptions.settings || {}),
+        env: privateServerVariables(privateProfile, sdkOptions.model)
+      };
+    }
+  }
 
   // The CLI echoes each user message (isReplay) when it starts working on it.
   // That tells a user turn's `result` apart from one the CLI produced on its
@@ -713,6 +731,7 @@ function canContinueInLiveProcess(live, next) {
     && same(live.effort, next.effort)
     && same(live.settings, next.settings)
     && same(live.mcpServers, next.mcpServers)
+    && same(live.env?.CLAUDE_CONFIG_DIR, next.env?.CLAUDE_CONFIG_DIR)
     && (live.allowedTools || []).every((entry) => nextAllowed.has(entry))
     && (next.disallowedTools || []).every((entry) => liveDisallowed.has(entry));
 }
@@ -865,14 +884,21 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
       console.warn('[Claude SDK] Unable to load provider models for effort validation:', error);
     }
 
+    const privateProfile = await resolveClaudePrivateProfile({
+      privateMode: options.privateMode === true,
+      model: resolvedModel || options.model,
+      providerSessionId,
+    });
+
     const sdkOptions = mapCliOptionsToSDK({
       ...options,
       providerSessionId,
       model: resolvedModel || options.model,
       effortModels,
+      privateProfile,
     });
 
-    const mcpServers = await loadMcpConfig(options.cwd);
+    const mcpServers = privateProfile ? null : await loadMcpConfig(options.cwd);
     if (mcpServers) {
       sdkOptions.mcpServers = mcpServers;
     }
@@ -1449,5 +1475,6 @@ export {
   extractTokenBudget,
   extractCumulativeTokenBudget,
   createHeldPromptStream,
-  canContinueInLiveProcess
+  canContinueInLiveProcess,
+  mapCliOptionsToSDK
 };
