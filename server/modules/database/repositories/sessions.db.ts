@@ -16,6 +16,8 @@ type SessionRow = {
   effort: string | null;
   /** The app session this one was branched from; NULL unless it is a fork. */
   forked_from_session_id: string | null;
+  /** Fork: 1 for a chat Hemilake must not record. */
+  is_private: number;
   isArchived: number;
   created_at: string;
   updated_at: string;
@@ -47,7 +49,7 @@ const RECENT_ORIGIN_CLAUSES: Record<RecentSessionsOrigin, string> = {
 };
 
 const SESSION_ROW_COLUMNS =
-  'session_id, provider, provider_session_id, project_path, jsonl_path, custom_name, model, effort, forked_from_session_id, isArchived, created_at, updated_at';
+  'session_id, provider, provider_session_id, project_path, jsonl_path, custom_name, model, effort, forked_from_session_id, is_private, isArchived, created_at, updated_at';
 
 const SQLITE_UTC_TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 
@@ -206,6 +208,7 @@ export const sessionsDb = {
     provider: string,
     projectPath: string,
     customName?: string,
+    isPrivate = false,
   ): string {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPathForProvider(provider, projectPath);
@@ -213,11 +216,16 @@ export const sessionsDb = {
     projectsDb.createProjectPath(normalizedProjectPath);
 
     db.prepare(
-      `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, jsonl_path, isArchived, created_at, updated_at)
-       VALUES (?, ?, NULL, ?, ?, NULL, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
-    ).run(sessionId, provider, customName ?? null, normalizedProjectPath);
+      `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, jsonl_path, is_private, isArchived, created_at, updated_at)
+       VALUES (?, ?, NULL, ?, ?, NULL, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+    ).run(sessionId, provider, customName ?? null, normalizedProjectPath, isPrivate ? 1 : 0);
 
     return sessionId;
+  },
+
+  /** Fork: there is no way back, because what follows was said as private. */
+  markSessionPrivate(sessionId: string): void {
+    getConnection().prepare('UPDATE sessions SET is_private = 1 WHERE session_id = ?').run(sessionId);
   },
 
   /**
